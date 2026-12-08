@@ -321,7 +321,7 @@ void CresizerAudioProcessor::setStateInformation (const void* data, int sizeInBy
 - [x] `Master Gain = -120 dB` — тишина после завершения смузинга; диапазон −120…0 дБ, `-120 dB` → gain 0.
 - [x] Отсутствие щелчков при изменении гейна: `testParameterAutomationIsClickFree` (Δ ≤ 0.006) и pluginval Editor Automation; слуховая проверка не выполнялась.
 - [x] Сохранение/загрузка состояния: `testFullStateRoundTrip` (все 10 параметров, повреждённые/усечённые данные) и pluginval Plugin state restoration.
-- [x] Автоматизация: `testParameterAutomationIsClickFree` и pluginval Automation/Editor Automation (44.1/48/96 кГц, блоки 64…1024) — без крашей и щелчков.
+- [x] Автоматизация: `testParameterAutomationIsClickFree` (gain/filter/ADSR без скачков), `testEnvelopeParameterDeferral` (ADSR применяется между нотами) и pluginval Automation/Editor Automation (44.1/48/96 кГц, блоки 64…1024) — без крашей и щелчков.
 - [x] Отсутствие аллокаций в `processBlock` инструментально: `testNoAllocationInProcessBlock` (0 аллокаций).
 - [x] ID параметров совпадают с таблицей из раздела 5.
 - [x] Ревью изменений DSP-слоя.
