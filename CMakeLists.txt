@@ -63,5 +63,8 @@ if(BUILD_TESTING)
         ${CMAKE_BINARY_DIR}/Cresizer_artefacts/JuceLibraryCode
     )
     target_link_libraries(CresizerTests PRIVATE Cresizer juce::juce_audio_utils Threads::Threads)
+    if(MSVC)
+        target_compile_options(CresizerTests PRIVATE /bigobj)
+    endif()
     add_test(NAME CresizerTests COMMAND CresizerTests)
 endif()
