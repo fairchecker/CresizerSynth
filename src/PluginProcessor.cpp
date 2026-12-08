@@ -11,14 +11,32 @@ CresizerAudioProcessor::CresizerAudioProcessor()
       bridge (apvts)
 {
     synthesiser_.setNumVoices (8);
+    keyboardState_.addListener (this);
 }
 
-void CresizerAudioProcessor::prepareToPlay (double sampleRate, int)
+CresizerAudioProcessor::~CresizerAudioProcessor()
+{
+    keyboardState_.removeListener (this);
+}
+
+void CresizerAudioProcessor::handleNoteOn (juce::MidiKeyboardState*, int, int, float)
+{
+    keyboardEventsPending.fetch_add (1, std::memory_order_release);
+}
+
+void CresizerAudioProcessor::handleNoteOff (juce::MidiKeyboardState*, int, int, float)
+{
+    keyboardEventsPending.fetch_add (1, std::memory_order_release);
+}
+
+void CresizerAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     synthesiser_.prepare (sampleRate);
 
-    // Enough for typical host MIDI plus GUI keyboard events; avoids audio-thread growth.
-    mergedMidi_.ensureSize (4096);
+    // Reserve for dense host MIDI plus GUI keyboard events; avoids audio-thread
+    // growth for reasonable blocks. (A sysex flood can still grow the buffer.)
+    const auto midiCapacity = static_cast<size_t> (juce::jmax (64, samplesPerBlock)) * 8 + 4096;
+    mergedMidi_.ensureSize (midiCapacity);
 
     masterGain.reset (sampleRate, 0.02);
     masterGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (bridge.read().masterGainDb, -120.0f));
@@ -34,11 +52,20 @@ void CresizerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 {
     juce::ScopedNoDenormals noDenormals;
 
+    // Some hosts send empty cycles; keep queued GUI events for the next block.
+    if (buffer.getNumSamples() == 0)
+        return;
+
     // Merge on-screen / QWERTY note events with MIDI arriving from the host.
     // mergedMidi_ keeps its capacity, so injecting GUI notes stays allocation-free.
     mergedMidi_.clear();
     mergedMidi_.addEvents (midiMessages, 0, -1, 0);
-    keyboardState_.processNextMidiBuffer (mergedMidi_, 0, buffer.getNumSamples(), true);
+
+    // MidiKeyboardState's process call takes a short lock, so skip it on silent
+    // blocks. Host MIDI still updates the on-screen keyboard state.
+    const bool guiEventsPending = keyboardEventsPending.exchange (0, std::memory_order_acq_rel) > 0;
+    if (guiEventsPending || ! midiMessages.isEmpty())
+        keyboardState_.processNextMidiBuffer (mergedMidi_, 0, buffer.getNumSamples(), true);
 
     const auto params = bridge.read();
 

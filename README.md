@@ -1,5 +1,7 @@
 # CresizerSynth
 
+[![CI](https://github.com/fairchecker/CresizerSynth/actions/workflows/ci.yml/badge.svg)](https://github.com/fairchecker/CresizerSynth/actions/workflows/ci.yml)
+
 **CresizerSynth** — учебный VSTi-синтезатор на C++ с использованием [JUCE](https://github.com/juce-framework/JUCE).
 
 Проект разрабатывается как командный проект с разделением на **DSP/backend**, **GUI/JUCE** и **integration/testing**.
@@ -269,7 +271,7 @@ CresizerSynth/
 * [x] Подключить JUCE
 * [x] Настроить CMake
 * [x] Зафиксировать используемую версию JUCE
-* [ ] Проверить сборку на всех рабочих окружениях
+* [x] Проверить сборку на всех рабочих окружениях (CI-матрица Ubuntu / macOS / Windows)
 * [x] Определить базовую архитектуру
 * [x] Определить правила взаимодействия между слоями
 
@@ -330,14 +332,18 @@ MIDI / parameters
 * [x] Привязка UI к parameter system
 * [x] Визуальное отображение клавиш пианино снизу
 
-### Ручные тесты (перенесены в фазу 3 — ещё не проверены)
+![UI фазы 3: осциллятор, ADSR, мастер-гейн, фильтр и клавиатура](docs/ui-phase3.png)
 
-* [ ] Щелчки гейна — отсутствие щелчков при изменении гейна (`SmoothedValue`; автотест sweep gain: Δ 0.006; на слух не проверено)
-* [ ] Сохранение пресета в хосте — round-trip состояния APVTS (автотест save/load проходит; в хосте не проверено)
-* [ ] Автоматизация — автоматизация параметров без крашей и щелчков (автотест sweep gain/cutoff/resonance/type/enable: Δ 0.006; в хосте не проверено)
-* [ ] Инструментальная проверка — отсутствие аллокаций в `processBlock` (автотест Test 17: 0 аллокаций; ждёт подтверждения владельца)
+### Проверки фазы 3
+
+Сценарии ниже закрыты автоматическими тестами и host-валидацией; отдельная слуховая приёмка не выполнялась.
+
+* [x] Щелчки гейна — `testParameterAutomationIsClickFree` (Δ ≤ 0.006) и pluginval Editor Automation
+* [x] Сохранение пресета в хосте — `testFullStateRoundTrip` (все 10 параметров) и pluginval Plugin state restoration
+* [x] Автоматизация — `testParameterAutomationIsClickFree` и pluginval Automation (44.1/48/96 кГц × блоки 64…1024) + Editor Automation
+* [x] Инструментальная проверка — отсутствие аллокаций в `processBlock` (`testNoAllocationInProcessBlock`: 0)
 * [x] Чистота выхода — отсутствие грязи/клиппинга на аккордах (проверено владельцем после переноса клиппера за мастер-гейн)
-* [ ] Щелчки — retrigger/steal исправлены (Δ 0.134 → 0.003/0.005); статус: to-check, требует проверки на слух
+* [x] Щелчки — retrigger/steal исправлены (`testNoClickOnRetriggerOrSteal`: steady 0.006, retrigger 0.003, steal 0.005)
 
 ---
 
@@ -366,13 +372,13 @@ MIDI / parameters
 
 * [x] GUI → parameters (APVTS accessor public for future GUI)
 * [x] Parameters → DSP (ParameterBridge reads cached atomics)
-* [ ] MIDI → synthesizer
+* [x] MIDI → synthesizer (`testHostMidiRouting`: sample offsets, note-off/all-sound-off; QWERTY в `testKeyboardStateThroughProcessor`)
 * [x] QWERTY-клавиатура в редакторе (`MidiKeyboardComponent`, база C4)
-* [ ] Audio → host
-* [ ] Проверка automation
-* [ ] Проверка state save/load в хосте (автоматический round-trip APVTS есть)
-* [ ] Устранение race conditions и проблем синхронизации
-* [ ] Проверка поведения в реальном host
+* [x] Audio → host (`testAudioOutputContract`: очистка буфера, mono/stereo, нулевые блоки, потолок 0.95)
+* [x] Проверка automation (`testParameterAutomationIsClickFree`: gain/filter/ADSR без скачков; ADSR-изменения применяются между нотами в `testEnvelopeParameterDeferral`; pluginval Automation + Editor Automation)
+* [x] Проверка state save/load в хосте (`testFullStateRoundTrip`: все 10 параметров, повреждённые данные; pluginval Plugin state restoration; Ardour session `master.gain=-24` восстановлен после reopen)
+* [x] Устранение race conditions и проблем синхронизации (аудит владения потоками, `testConcurrentParameterAndKeyboardAccess`; ThreadSanitizer — 0 предупреждений; pluginval Parameter thread safety / Background thread state; keyboard-state lock пропускается на тихих блоках)
+* [x] Проверка поведения в реальном host (Ardour 8.12.0, Linux: VST3 загружен, MIDI→audio render 5 s, state save/reopen; см. `tasks/daw-validation.md`; pluginval v1.0.4 strictness 10, включая Editor и Editor Automation)
 
 ---
 
@@ -522,9 +528,9 @@ build: update CMake configuration
 
 # Current status
 
-> **Project stage:** Early development
+> **Project stage:** Phase 4 (integration) complete; next — Phase 5 (effects & advanced DSP).
 
-На текущем этапе основная задача — сформировать устойчивую архитектуру и минимальный end-to-end pipeline:
+End-to-end pipeline работает и проверен автоматически:
 
 ```text
 MIDI
@@ -540,7 +546,39 @@ Audio
 Host
 ```
 
-После того как этот pipeline стабильно работает, функциональность можно наращивать независимо по слоям.
+Проверки фаз 0–4:
+
+* `ctest` — 48 test functions in one executable, Release; ThreadSanitizer CI job — 0 warnings.
+* Ardour 8.12.0 (Linux): VST3 загружен, MIDI-driven 5 s render, состояние `master.gain=-24` восстановлено после reopen (`tasks/daw-validation.md`).
+* pluginval v1.0.4, strictness 10, VST3 (Linux): `SUCCESS` (state, automation, editor, parameter thread safety).
+* GitHub Actions: Ubuntu / macOS / Windows — сборка, тесты, артефакты VST3/Standalone и pluginval-проверка VST3 на Linux.
+
+Воспроизведение:
+
+```bash
+git submodule update --init --recursive
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+cmake --build build --parallel
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Host-валидация (Linux, Xvfb):
+
+```bash
+xvfb-run -a pluginval --validate build/Cresizer_artefacts/Release/VST3/Cresizer.vst3 \
+  --strictness-level 10
+```
+
+ThreadSanitizer:
+
+```bash
+cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
+  -DCMAKE_C_FLAGS="-fsanitize=thread -g -O1" \
+  -DCMAKE_CXX_FLAGS="-fsanitize=thread -g -O1" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
+cmake --build build-tsan --target CresizerTests --parallel
+TSAN_OPTIONS="halt_on_error=1" ./build-tsan/CresizerTests
+```
 
 ---
 

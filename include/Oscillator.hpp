@@ -18,6 +18,13 @@ public:
     WaveformType getWaveform() const noexcept { return currentWaveformType_; }
     float getNextSample();
 
+    /** Reads a waveform at the current phase without advancing (for crossfades). */
+    float calculateSample (WaveformType type);
+    /** Advances the phase by one sample. */
+    void advancePhase() noexcept;
+    /** Clears a waveform's internal state before a crossfade starts. */
+    void resetWaveform (WaveformType type) noexcept;
+
 private:
     double phase_ = 0.0;
     double sample_rate_ = 44100.0;

@@ -1,6 +1,6 @@
 # CI/CD Pipeline Design
 
-**Status:** Design phase. Local CTest integration for `CresizerTests` is implemented and passing; CI workflow (`.github/workflows/ci.yml`), packaging and release automation are still pending.
+**Status:** Implemented. `.github/workflows/ci.yml` builds and tests on Ubuntu, macOS and Windows; the Linux job also runs pluginval against the VST3. `.github/workflows/release.yml` is available for manual releases. Local CTest suite passes.
 
 ---
 
@@ -19,8 +19,10 @@
 |-------|--------|-----------|
 | **configure** | ubuntu-latest, macos-latest, windows-latest | `cmake -S . -B build -DCMAKE_BUILD_TYPE=Release` |
 | **build** | same | `cmake --build build -j` |
-| **test** | same | `ctest --test-dir build --output-on-failure` |
-| **package** | same | Collect `build/Cresizer_artefacts/Release/VST3/`, `Standalone/` |
+| **test** | same | `ctest --test-dir build -C Release --output-on-failure` |
+| **host validation** | ubuntu-latest | pluginval v1.0.4, strictness 10, VST3 under Xvfb |
+| **race check** | ubuntu-latest | Debug ThreadSanitizer build of `CresizerTests`, `halt_on_error=1` |
+| **package** | same | Upload `build/Cresizer_artefacts/Release/VST3/` and `Standalone/` as per-OS artifacts |
 | **release** | ubuntu-latest (manual dispatch) | `gh release create` with artefacts |
 
 ---
@@ -87,10 +89,9 @@ Cresizer-{version}-{os}-{arch}.zip
 
 ## 7. Status Badges
 
-Add to `README.md` once pipeline is live:
-- Build status
-- Test status
-- Latest release
+Added to `README.md`:
+- CI build/test status: `actions/workflows/ci.yml/badge.svg`
+- Latest release: add after the first tagged release.
 
 ---
 
@@ -98,7 +99,10 @@ Add to `README.md` once pipeline is live:
 
 1. ~~Add `enable_testing()` and test targets to `CMakeLists.txt`.~~ **Done locally** (CresizerTests, `BUILD_TESTING`).
 2. ~~Write first test cases~~ **Done** (`tests/dsp_tests.cpp`: DSP, parameters and state round-trip).
-3. Create `.github/workflows/ci.yml` with matrix above. (**pending**)
-4. Add `release.yml` for manual dispatch. (**pending**)
-5. Verify on all three OSes. (**pending**)
-6. Add badges to README. (**pending**)
+3. ~~Create `.github/workflows/ci.yml` with matrix above.~~ **Done**.
+4. ~~Add `release.yml` for manual dispatch.~~ **Done**.
+5. ~~Verify on all three OSes.~~ **Done** (CI run 44682911808: Ubuntu, macOS, Windows all green).
+6. ~~Add badges to README.~~ **Done** (CI badge).
+7. ~~Add host-level validation.~~ **Done** (pluginval v1.0.4, strictness 10, Linux job under Xvfb).
+8. ~~Add per-OS VST3/Standalone artifacts.~~ **Done** (`actions/upload-artifact`).
+9. ~~Add a ThreadSanitizer gate.~~ **Done** (separate Ubuntu job, `halt_on_error=1`).

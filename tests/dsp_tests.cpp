@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <cstdint>
 #include <new>
+#include <thread>
 
 #if JUCE_MSVC
  #include <malloc.h>
@@ -748,6 +749,23 @@ void testNoAllocationInProcessBlock()
     printf ("  allocations = %d\n", allocationCount.load());
     assert (allocationCount.load() == 0);
 
+    // Dense host MIDI must fit the per-block reserve as well.
+    juce::MidiBuffer denseMidi;
+    for (int event = 0; event < 200; ++event)
+    {
+        const int note = 48 + (event % 24);
+        denseMidi.addEvent (juce::MidiMessage::noteOn (1, note, 0.5f), event * 2);
+        denseMidi.addEvent (juce::MidiMessage::noteOff (1, note), event * 2 + 1);
+    }
+
+    allocationCount.store (0);
+    countingAllocations.store (true);
+    processor.processBlock (buffer, denseMidi);
+    countingAllocations.store (false);
+
+    printf ("  dense block allocations = %d\n", allocationCount.load());
+    assert (allocationCount.load() == 0);
+
     printf ("  PASS: No allocation in processBlock\n");
 }
 
@@ -880,6 +898,12 @@ void testParameterAutomationIsClickFree()
         setParam (ParamID::filterResonance, t);
         setParam (ParamID::filterType, (block / 50) % 2 == 0 ? 0.0f : 1.0f);
         setParam (ParamID::filterEnabled, 1.0f);
+
+        // ADSR automation must not jump a sounding envelope.
+        setParam (ParamID::attack, 0.001f + 0.2f * t);
+        setParam (ParamID::decay, 0.01f + 0.2f * (1.0f - t));
+        setParam (ParamID::sustain, t);
+        setParam (ParamID::release, 0.01f + 0.5f * t);
 
         buffer.clear();
         juce::MidiBuffer empty;
@@ -1233,8 +1257,821 @@ void testKeyboardStateThroughProcessor()
     printf ("  PASS: Keyboard state reaches the synthesizer\n");
 }
 
+// ============================================================
+// Test 36: APVTS envelope parameters reach the audible envelope.
+// ============================================================
+void testProcessorEnvelopeTiming()
+{
+    printf ("Test 36: Processor envelope timing ...\n");
+
+    constexpr double sampleRate = 48000.0;
+
+    auto setParam = [] (CresizerAudioProcessor& processor, const char* id, float value)
+    {
+        auto* parameter = processor.getAPVTS().getParameter (id);
+        assert (parameter != nullptr);
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    };
+
+    auto render = [&] (float attack, float decay, float sustain, float release,
+                       double durationSeconds, double noteOffSeconds)
+    {
+        const int totalSamples = static_cast<int> (durationSeconds * sampleRate);
+        CresizerAudioProcessor processor;
+        setParam (processor, ParamID::attack, attack);
+        setParam (processor, ParamID::decay, decay);
+        setParam (processor, ParamID::sustain, sustain);
+        setParam (processor, ParamID::release, release);
+        setParam (processor, ParamID::gain, 0.0f);
+        setParam (processor, ParamID::waveform, 0.0f);
+
+        processor.prepareToPlay (sampleRate, totalSamples);
+
+        juce::AudioBuffer<float> buffer (2, totalSamples);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+
+        if (noteOffSeconds > 0.0)
+            midi.addEvent (juce::MidiMessage::noteOff (1, 60),
+                           static_cast<int> (noteOffSeconds * sampleRate));
+
+        processor.processBlock (buffer, midi);
+
+        return buffer;
+    };
+
+    auto peakBetween = [] (const juce::AudioBuffer<float>& buffer, double startSeconds, double endSeconds)
+    {
+        const int start = static_cast<int> (startSeconds * sampleRate);
+        const int end = juce::jmin (buffer.getNumSamples(), static_cast<int> (endSeconds * sampleRate));
+        return buffer.getMagnitude (0, start, end - start);
+    };
+
+    // Attack = 2 s: the level must rise across the whole attack.
+    const auto attackRender = render (2.0f, 0.01f, 1.0f, 0.01f, 2.6, 0.0);
+    const float earlyAttack = peakBetween (attackRender, 0.0, 0.1);
+    const float midAttack = peakBetween (attackRender, 0.9, 1.1);
+    const float endAttack = peakBetween (attackRender, 1.9, 2.1);
+    printf ("  attack peaks: start=%f mid=%f end=%f\n", earlyAttack, midAttack, endAttack);
+    assert (earlyAttack < midAttack && midAttack < endAttack);
+    assert (midAttack > earlyAttack * 4.0f);
+    assert (endAttack > midAttack * 1.5f);
+
+    // Sustain = 0: after decay the held note must be silent.
+    const auto sustainZero = render (0.001f, 0.05f, 0.0f, 0.01f, 1.0, 0.0);
+    assert (peakBetween (sustainZero, 0.5, 0.9) < 1.0e-4f);
+
+    // Release = 2 s: a held note keeps a tail and then fades out.
+    const auto releaseRender = render (0.001f, 0.01f, 1.0f, 2.0f, 3.0, 0.5);
+    const float held = peakBetween (releaseRender, 0.3, 0.5);
+    const float tail = peakBetween (releaseRender, 1.3, 1.5);
+    const float gone = peakBetween (releaseRender, 2.7, 3.0);
+    printf ("  release peaks: held=%f tail=%f gone=%f\n", held, tail, gone);
+    assert (held > 0.1f);
+    assert (tail > 0.03f && tail < held);
+    assert (gone < 1.0e-3f);
+
+    printf ("  PASS: Processor envelope timing\n");
+}
+
+// ============================================================
+// Test 37: Host MIDI routing honours sample offsets and note-off tails.
+// ============================================================
+void testHostMidiRouting()
+{
+    printf ("Test 37: Host MIDI routing ...\n");
+
+    CresizerAudioProcessor processor;
+    processor.prepareToPlay (48000.0, 512);
+
+    juce::AudioBuffer<float> buffer (2, 512);
+
+    juce::MidiBuffer noteOn;
+    noteOn.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 128);
+    processor.processBlock (buffer, noteOn);
+
+    const float held = buffer.getMagnitude (0, 128, 384);
+    assert (buffer.getMagnitude (0, 0, 128) == 0.0f);
+    assert (held > 1.0e-4f);
+
+    juce::MidiBuffer noteOff;
+    noteOff.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
+    processor.processBlock (buffer, noteOff);
+
+    // A note-off must start the release tail, not hard-cut the voice.
+    const float firstTail = buffer.getMagnitude (0, 0, 512);
+    printf ("  held = %f, first tail = %f\n", held, firstTail);
+    assert (firstTail > held * 0.5f);
+
+    float magnitude = firstTail;
+    for (int block = 0; block < 100 && magnitude > 1.0e-5f; ++block)
+    {
+        juce::MidiBuffer empty;
+        buffer.clear();
+        processor.processBlock (buffer, empty);
+        magnitude = buffer.getMagnitude (0, 0, 512);
+    }
+
+    printf ("  release magnitude = %f\n", magnitude);
+    assert (magnitude < 1.0e-4f);
+
+    // allSoundOff cuts the voice immediately, even mid-release.
+    juce::MidiBuffer retrigger;
+    retrigger.addEvent (juce::MidiMessage::noteOn (1, 64, 1.0f), 0);
+    processor.processBlock (buffer, retrigger);
+    assert (buffer.getMagnitude (0, 0, 512) > 1.0e-4f);
+
+    juce::MidiBuffer cut;
+    cut.addEvent (juce::MidiMessage::allSoundOff (1), 64);
+    processor.processBlock (buffer, cut);
+    assert (buffer.getMagnitude (0, 64, 448) == 0.0f);
+
+    // A note-on with velocity 0 is a legal note-off in MIDI 1.0.
+    juce::MidiBuffer velocityZeroOn;
+    velocityZeroOn.addEvent (juce::MidiMessage::noteOn (1, 65, 1.0f), 0);
+    processor.processBlock (buffer, velocityZeroOn);
+    const float velocityZeroHeld = buffer.getMagnitude (0, 0, 512);
+    assert (velocityZeroHeld > 1.0e-4f);
+
+    juce::MidiBuffer velocityZeroOff;
+    velocityZeroOff.addEvent (juce::MidiMessage::noteOn (1, 65, 0.0f), 0);
+    processor.processBlock (buffer, velocityZeroOff);
+    const float velocityZeroTail = buffer.getMagnitude (0, 0, 512);
+    printf ("  velocity-0 held = %f, tail = %f\n", velocityZeroHeld, velocityZeroTail);
+    assert (velocityZeroTail > velocityZeroHeld * 0.5f);
+
+    magnitude = velocityZeroTail;
+    for (int block = 0; block < 100 && magnitude > 1.0e-5f; ++block)
+    {
+        juce::MidiBuffer empty;
+        buffer.clear();
+        processor.processBlock (buffer, empty);
+        magnitude = buffer.getMagnitude (0, 0, 512);
+    }
+
+    assert (magnitude < 1.0e-4f);
+
+    printf ("  PASS: Host MIDI routing\n");
+}
+
+// ============================================================
+// Test 38: The processor owns the host output buffer.
+// ============================================================
+void testAudioOutputContract()
+{
+    printf ("Test 38: Audio output contract ...\n");
+
+    CresizerAudioProcessor processor;
+    processor.prepareToPlay (48000.0, 256);
+
+    juce::AudioBuffer<float> buffer (2, 256);
+    for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+        for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+            buffer.setSample (channel, sample, 0.5f);
+
+    juce::MidiBuffer empty;
+    processor.processBlock (buffer, empty);
+
+    for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+        for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+            assert (buffer.getSample (channel, sample) == 0.0f);
+
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+    processor.processBlock (buffer, midi);
+
+    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+    {
+        const float left  = buffer.getSample (0, sample);
+        const float right = buffer.getSample (1, sample);
+
+        assert (std::isfinite (left) && std::isfinite (right));
+        assert (std::abs (left) <= 0.9501f);
+        assert (left == right);
+    }
+
+    assert (buffer.getMagnitude (0, 0, 256) > 1.0e-4f);
+
+    // Mono output must work even though the plugin's main bus is stereo.
+    juce::AudioBuffer<float> mono (1, 256);
+    juce::MidiBuffer monoMidi;
+    monoMidi.addEvent (juce::MidiMessage::noteOn (1, 64, 1.0f), 0);
+    processor.processBlock (mono, monoMidi);
+    assert (mono.getMagnitude (0, 0, 256) > 1.0e-4f);
+
+    // Zero-length blocks arrive from some hosts at the end of a cycle.
+    juce::AudioBuffer<float> zeroSamples (2, 0);
+    juce::MidiBuffer zeroMidi;
+    processor.processBlock (zeroSamples, zeroMidi);
+
+    printf ("  PASS: Audio output contract\n");
+}
+
+// ============================================================
+// Test 39: Rendering is independent of the host block size.
+// ============================================================
+void testBlockSizeIndependence()
+{
+    printf ("Test 39: Block-size independence ...\n");
+
+    constexpr double sampleRate = 48000.0;
+    constexpr int totalSamples = 4096;
+
+    auto renderInto = [] (juce::AudioBuffer<float>& output, int blockSize, int preparedBlockSize)
+    {
+        CresizerAudioProcessor processor;
+        processor.prepareToPlay (sampleRate, preparedBlockSize);
+        output.clear();
+
+        bool noteSent = false;
+
+        for (int position = 0; position < totalSamples; position += blockSize)
+        {
+            const int numSamples = juce::jmin (blockSize, totalSamples - position);
+            juce::AudioBuffer<float> block (output.getArrayOfWritePointers(), 2, position, numSamples);
+            juce::MidiBuffer midi;
+
+            if (! noteSent)
+            {
+                midi.addEvent (juce::MidiMessage::noteOn (1, 69, 1.0f), 0);
+                noteSent = true;
+            }
+
+            processor.processBlock (block, midi);
+        }
+    };
+
+    juce::AudioBuffer<float> reference (2, totalSamples);
+    renderInto (reference, totalSamples, totalSamples);
+
+    for (const int blockSize : { 1, 3, 7, 64, 511, 1024 })
+    {
+        juce::AudioBuffer<float> chunked (2, totalSamples);
+        renderInto (chunked, blockSize, 512);
+
+        float maxDifference = 0.0f;
+
+        for (int channel = 0; channel < 2; ++channel)
+            for (int sample = 0; sample < totalSamples; ++sample)
+                maxDifference = juce::jmax (maxDifference,
+                                            std::abs (reference.getSample (channel, sample)
+                                                      - chunked.getSample (channel, sample)));
+
+        printf ("  block %4d: max difference %g\n", blockSize, maxDifference);
+        assert (maxDifference <= 1.0e-6f);
+    }
+
+    printf ("  PASS: Block-size independence\n");
+}
+
+// ============================================================
+// Test 40: prepareToPlay resets state and adapts to rate/size changes.
+// ============================================================
+void testPrepareToPlayChanges()
+{
+    printf ("Test 40: prepareToPlay changes ...\n");
+
+    CresizerAudioProcessor processor;
+    processor.prepareToPlay (44100.0, 64);
+
+    juce::AudioBuffer<float> buffer (2, 64);
+    juce::MidiBuffer midi;
+    midi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+    processor.processBlock (buffer, midi);
+    assert (buffer.getMagnitude (0, 0, 64) > 1.0e-4f);
+
+    // A re-prepare while a note is sounding must not leak the old voice.
+    processor.prepareToPlay (96000.0, 1024);
+
+    juce::AudioBuffer<float> larger (2, 1024);
+    juce::MidiBuffer empty;
+    processor.processBlock (larger, empty);
+    assert (larger.getMagnitude (0, 0, 1024) == 0.0f);
+
+    juce::MidiBuffer retrigger;
+    retrigger.addEvent (juce::MidiMessage::noteOn (1, 72, 1.0f), 0);
+    processor.processBlock (larger, retrigger);
+    assert (larger.getMagnitude (0, 0, 1024) > 1.0e-4f);
+
+    for (int sample = 0; sample < larger.getNumSamples(); ++sample)
+        assert (std::isfinite (larger.getSample (0, sample)));
+
+    // The smallest legal block size is a single sample.
+    processor.prepareToPlay (48000.0, 1);
+
+    juce::AudioBuffer<float> single (2, 1);
+    juce::MidiBuffer singleMidi;
+    singleMidi.addEvent (juce::MidiMessage::noteOn (1, 64, 1.0f), 0);
+    processor.processBlock (single, singleMidi);
+    assert (std::isfinite (single.getSample (0, 0)));
+
+    // Low and high host rates must stay finite (filter clamps at 8 kHz).
+    for (const double rate : { 8000.0, 22050.0, 192000.0 })
+    {
+        processor.prepareToPlay (rate, 128);
+
+        juce::AudioBuffer<float> block (2, 128);
+        juce::MidiBuffer blockMidi;
+        blockMidi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+        processor.processBlock (block, blockMidi);
+
+        for (int sample = 0; sample < block.getNumSamples(); ++sample)
+            assert (std::isfinite (block.getSample (0, sample)));
+    }
+
+    printf ("  PASS: prepareToPlay changes\n");
+}
+
+// ============================================================
+// Test 41: Every APVTS parameter survives a state round-trip.
+// ============================================================
+void testFullStateRoundTrip()
+{
+    printf ("Test 41: Full state round-trip ...\n");
+
+    auto setParam = [] (CresizerAudioProcessor& processor, const char* id, float value)
+    {
+        auto* parameter = processor.getAPVTS().getParameter (id);
+        assert (parameter != nullptr);
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    };
+
+    auto checkParam = [] (CresizerAudioProcessor& processor, const char* id, float expected, float tolerance)
+    {
+        auto* value = processor.getAPVTS().getRawParameterValue (id);
+        assert (value != nullptr);
+        const float actual = value->load();
+        if (std::abs (actual - expected) > tolerance)
+            printf ("  %s: expected %f, got %f\n", id, expected, actual);
+        assert (std::abs (actual - expected) <= tolerance);
+    };
+
+    CresizerAudioProcessor original;
+
+    setParam (original, ParamID::attack, 1.5f);
+    setParam (original, ParamID::decay, 0.75f);
+    setParam (original, ParamID::sustain, 0.42f);
+    setParam (original, ParamID::release, 3.0f);
+    setParam (original, ParamID::waveform, 3.0f);
+    setParam (original, ParamID::gain, -18.0f);
+    setParam (original, ParamID::filterEnabled, 1.0f);
+    setParam (original, ParamID::filterCutoff, 1234.5f);
+    setParam (original, ParamID::filterResonance, 0.7f);
+    setParam (original, ParamID::filterType, 1.0f);
+
+    juce::MemoryBlock data;
+    original.getStateInformation (data);
+    assert (data.getSize() > 0);
+
+    CresizerAudioProcessor restored;
+    restored.setStateInformation (data.getData(), static_cast<int> (data.getSize()));
+
+    checkParam (restored, ParamID::attack, 1.5f, 1.0e-3f);
+    checkParam (restored, ParamID::decay, 0.75f, 1.0e-3f);
+    checkParam (restored, ParamID::sustain, 0.42f, 1.0e-4f);
+    checkParam (restored, ParamID::release, 3.0f, 1.0e-3f);
+    checkParam (restored, ParamID::waveform, 3.0f, 1.0e-6f);
+    checkParam (restored, ParamID::gain, -18.0f, 1.0e-3f);
+    checkParam (restored, ParamID::filterEnabled, 1.0f, 1.0e-6f);
+    checkParam (restored, ParamID::filterCutoff, 1234.5f, 1.0e-2f);
+    checkParam (restored, ParamID::filterResonance, 0.7f, 1.0e-4f);
+    checkParam (restored, ParamID::filterType, 1.0f, 1.0e-6f);
+
+    // Restored state must drive an identical audio path.
+    original.prepareToPlay (48000.0, 512);
+    restored.prepareToPlay (48000.0, 512);
+
+    juce::AudioBuffer<float> originalAudio (2, 2048);
+    juce::AudioBuffer<float> restoredAudio (2, 2048);
+    juce::MidiBuffer originalMidi;
+    juce::MidiBuffer restoredMidi;
+    originalMidi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+    restoredMidi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+    original.processBlock (originalAudio, originalMidi);
+    restored.processBlock (restoredAudio, restoredMidi);
+
+    float maxDifference = 0.0f;
+    for (int sample = 0; sample < originalAudio.getNumSamples(); ++sample)
+        maxDifference = juce::jmax (maxDifference,
+                                    std::abs (originalAudio.getSample (0, sample)
+                                              - restoredAudio.getSample (0, sample)));
+
+    printf ("  audio difference after restore = %g\n", maxDifference);
+    assert (maxDifference <= 1.0e-6f);
+
+    // Garbage, truncated and wrong-root payloads must not replace the state.
+    juce::MemoryBlock garbage;
+    garbage.setSize (256);
+    for (size_t i = 0; i < garbage.getSize(); ++i)
+        garbage[i] = static_cast<char> ((i * 37u + 11u) & 0xffu);
+    restored.setStateInformation (garbage.getData(), static_cast<int> (garbage.getSize()));
+
+    juce::MemoryBlock truncated;
+    truncated.append (data.getData(), data.getSize() / 2);
+    restored.setStateInformation (truncated.getData(), static_cast<int> (truncated.getSize()));
+
+    juce::MemoryBlock wrongRoot;
+    juce::AudioProcessor::copyXmlToBinary (juce::XmlElement ("NOT_PARAMETERS"), wrongRoot);
+    restored.setStateInformation (wrongRoot.getData(), static_cast<int> (wrongRoot.getSize()));
+
+    restored.setStateInformation (nullptr, 0);
+
+    checkParam (restored, ParamID::waveform, 3.0f, 1.0e-6f);
+    checkParam (restored, ParamID::filterCutoff, 1234.5f, 1.0e-2f);
+    checkParam (restored, ParamID::gain, -18.0f, 1.0e-3f);
+
+    printf ("  PASS: Full state round-trip\n");
+}
+
+// ============================================================
+// Test 42: Gain smoothing reaches exact mute after 20 ms.
+// ============================================================
+void testGainSmoothingMute()
+{
+    printf ("Test 42: Gain smoothing reaches mute ...\n");
+
+    CresizerAudioProcessor processor;
+    auto* gain = processor.getAPVTS().getParameter (ParamID::gain);
+    assert (gain != nullptr);
+    gain->setValueNotifyingHost (gain->convertTo0to1 (0.0f));
+
+    processor.prepareToPlay (48000.0, 256);
+
+    juce::AudioBuffer<float> buffer (2, 256);
+    juce::MidiBuffer noteOn;
+    noteOn.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+    processor.processBlock (buffer, noteOn);
+
+    for (int block = 0; block < 8; ++block)
+    {
+        juce::MidiBuffer empty;
+        buffer.clear();
+        processor.processBlock (buffer, empty);
+    }
+
+    const float held = buffer.getMagnitude (0, 0, 256);
+    assert (held > 0.01f);
+
+    gain->setValueNotifyingHost (gain->convertTo0to1 (-120.0f));
+
+    float magnitude = held;
+    for (int block = 0; block < 8; ++block)
+    {
+        juce::MidiBuffer empty;
+        buffer.clear();
+        processor.processBlock (buffer, empty);
+        magnitude = buffer.getMagnitude (0, 0, 256);
+    }
+
+    printf ("  held = %f, muted = %f\n", held, magnitude);
+    assert (magnitude < 1.0e-5f);
+
+    printf ("  PASS: Gain smoothing reaches mute\n");
+}
+
+// ============================================================
+// Test 43: Concurrent host automation + GUI keyboard + audio thread.
+// ============================================================
+void testConcurrentParameterAndKeyboardAccess()
+{
+    printf ("Test 43: Concurrent parameter and keyboard access ...\n");
+
+    CresizerAudioProcessor processor;
+
+    auto setParam = [&processor] (const char* id, float value)
+    {
+        if (auto* parameter = processor.getAPVTS().getParameter (id))
+            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    };
+
+    setParam (ParamID::attack, 0.001f);
+    setParam (ParamID::decay, 0.01f);
+    setParam (ParamID::sustain, 1.0f);
+    setParam (ParamID::release, 0.2f);
+    setParam (ParamID::waveform, 0.0f);
+    setParam (ParamID::filterEnabled, 0.0f);
+    setParam (ParamID::gain, -60.0f);
+
+    processor.prepareToPlay (48000.0, 256);
+
+    // Prove the two concurrent paths work before stressing them: a GUI
+    // keyboard note must be audible, and host gain automation must change it.
+    juce::AudioBuffer<float> probe (2, 256);
+    processor.getKeyboardState().noteOn (1, 60, 0.8f);
+
+    for (int block = 0; block < 8; ++block)
+    {
+        juce::MidiBuffer empty;
+        probe.clear();
+        processor.processBlock (probe, empty);
+    }
+
+    const float quiet = probe.getMagnitude (0, 0, 256);
+    setParam (ParamID::gain, 0.0f);
+
+    for (int block = 0; block < 8; ++block)
+    {
+        juce::MidiBuffer empty;
+        probe.clear();
+        processor.processBlock (probe, empty);
+    }
+
+    const float loud = probe.getMagnitude (0, 0, 256);
+    printf ("  keyboard/gain probe: quiet=%f loud=%f\n", quiet, loud);
+    assert (quiet > 1.0e-5f);
+    assert (loud > quiet * 10.0f);
+
+    processor.getKeyboardState().noteOff (1, 60, 0.0f);
+
+    for (int block = 0; block < 64; ++block)
+    {
+        juce::MidiBuffer empty;
+        probe.clear();
+        processor.processBlock (probe, empty);
+    }
+
+    assert (probe.getMagnitude (0, 0, 256) < 1.0e-4f);
+
+    std::atomic<bool> start { false };
+    std::atomic<bool> controlDone { false };
+
+    std::thread control ([&]
+    {
+        while (! start.load (std::memory_order_acquire))
+        {}
+
+        auto& state = processor.getAPVTS();
+
+        for (int iteration = 0; iteration < 500; ++iteration)
+        {
+            const float t = static_cast<float> (iteration) / 499.0f;
+
+            auto set = [&] (const char* id, float value)
+            {
+                if (auto* parameter = state.getParameter (id))
+                    parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+            };
+
+            set (ParamID::gain, -60.0f + 60.0f * t);
+            set (ParamID::filterCutoff, 100.0f + 19900.0f * t);
+            set (ParamID::filterResonance, t);
+            set (ParamID::filterEnabled, 1.0f);
+            set (ParamID::waveform, static_cast<float> (iteration % 4));
+
+            const int note = 60 + (iteration % 12);
+            processor.getKeyboardState().noteOn (1, note, 0.7f);
+            processor.getKeyboardState().noteOff (1, note, 0.0f);
+        }
+
+        controlDone.store (true, std::memory_order_release);
+    });
+
+    start.store (true, std::memory_order_release);
+
+    juce::AudioBuffer<float> buffer (2, 256);
+    int blocks = 0;
+
+    while (! controlDone.load (std::memory_order_acquire) || blocks < 600)
+    {
+        const int note = 48 + (blocks % 24);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, note, 0.8f), 0);
+        midi.addEvent (juce::MidiMessage::noteOff (1, note), 128);
+
+        buffer.clear();
+        processor.processBlock (buffer, midi);
+
+        for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+            for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+            {
+                const float value = buffer.getSample (channel, sample);
+                assert (std::isfinite (value));
+                assert (std::abs (value) <= 0.9501f);
+            }
+
+        ++blocks;
+    }
+
+    control.join();
+    assert (blocks >= 600);
+
+    processor.getKeyboardState().allNotesOff (0);
+
+    juce::MidiBuffer allNotesOff;
+    allNotesOff.addEvent (juce::MidiMessage::allNotesOff (1), 0);
+    processor.processBlock (buffer, allNotesOff);
+
+    float magnitude = buffer.getMagnitude (0, 0, 256);
+    for (int block = 0; block < 200 && magnitude > 1.0e-5f; ++block)
+    {
+        juce::MidiBuffer empty;
+        buffer.clear();
+        processor.processBlock (buffer, empty);
+        magnitude = buffer.getMagnitude (0, 0, 256);
+    }
+
+    printf ("  processed blocks = %d, residual = %f\n", blocks, magnitude);
+    assert (magnitude < 1.0e-4f);
+
+    printf ("  PASS: Concurrent parameter and keyboard access\n");
+}
+
+// ============================================================
+// Test 44: ADSR parameter changes are deferred until between notes.
+// ============================================================
+void testEnvelopeParameterDeferral()
+{
+    printf ("Test 44: Envelope parameter deferral ...\n");
+
+    constexpr double sampleRate = 48000.0;
+    Envelope envelope;
+    envelope.prepare (sampleRate);
+    envelope.setParameters ({ 0.001f, 0.001f, 1.0f, 0.001f });
+    envelope.reset();
+    envelope.noteOn();
+
+    for (int sample = 0; sample < 1000; ++sample)
+        envelope.getNextSample();
+
+    // Changing sustain while the note is sounding must not jump the level.
+    envelope.setParameters ({ 0.001f, 0.001f, 0.0f, 0.001f });
+    const float held = envelope.getNextSample();
+    printf ("  level after deferred sustain change = %f\n", held);
+    assert (held > 0.9f);
+
+    // noteOff() applies the latest release; the note then ends.
+    envelope.noteOff();
+    for (int sample = 0; sample < 1000; ++sample)
+        envelope.getNextSample();
+    assert (! envelope.isActive());
+
+    // The next note uses the new parameters (sustain 0).
+    envelope.reset();
+    envelope.noteOn();
+    float level = 1.0f;
+    for (int sample = 0; sample < 1000; ++sample)
+        level = envelope.getNextSample();
+    assert (level < 0.01f);
+
+    printf ("  PASS: Envelope parameter deferral\n");
+}
+
+// ============================================================
+// Test 45: Switching waveform mid-note crossfades instead of stepping.
+// ============================================================
+void testWaveformSwitchIsClickFree()
+{
+    printf ("Test 45: Waveform switch crossfade ...\n");
+
+    constexpr int blockSize = 5000;
+
+    auto boundaryFor = [] (int targetWaveform)
+    {
+        CresizerAudioProcessor processor;
+        auto setParam = [&] (const char* id, float value)
+        {
+            auto* parameter = processor.getAPVTS().getParameter (id);
+            assert (parameter != nullptr);
+            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+        };
+
+        setParam (ParamID::attack, 0.001f);
+        setParam (ParamID::decay, 0.01f);
+        setParam (ParamID::sustain, 1.0f);
+        setParam (ParamID::release, 0.2f);
+        setParam (ParamID::gain, 0.0f);
+        setParam (ParamID::waveform, 0.0f);
+        setParam (ParamID::filterEnabled, 0.0f);
+
+        processor.prepareToPlay (48000.0, blockSize);
+
+        juce::AudioBuffer<float> before (2, blockSize);
+        juce::MidiBuffer noteOn;
+        noteOn.addEvent (juce::MidiMessage::noteOn (1, 69, 1.0f), 0);
+        processor.processBlock (before, noteOn);
+
+        setParam (ParamID::waveform, static_cast<float> (targetWaveform));
+
+        juce::AudioBuffer<float> after (2, blockSize);
+        juce::MidiBuffer empty;
+        processor.processBlock (after, empty);
+
+        return std::abs (after.getSample (0, 0) - before.getSample (0, blockSize - 1));
+    };
+
+    for (const int target : { 1, 2, 3 })   // saw, square, triangle
+    {
+        const float boundary = boundaryFor (target);
+        printf ("  waveform %d boundary delta = %f\n", target, boundary);
+        assert (boundary < 0.05f);
+    }
+
+    printf ("  PASS: Waveform switch crossfade\n");
+}
+
+// ============================================================
+// Test 46: A short stolen note's note-off cancels the queued steal.
+// ============================================================
+void testPendingNoteOffCancelsSteal()
+{
+    printf ("Test 46: Pending stolen note-off ...\n");
+
+    CresizerSynthesiser synth;
+    synth.setNumVoices (1);
+    synth.prepare (48000.0);
+
+    synth.startNote (60, 1.0f);
+    synth.startNote (64, 1.0f);   // queued behind the 2 ms steal fade
+    synth.stopNote (64, true);    // shorter than the fade
+
+    juce::AudioBuffer<float> buffer (1, 48000);
+    buffer.clear();
+    juce::MidiBuffer empty;
+    synth.processBlock (buffer, empty);
+
+    assert (synth.findVoiceForNote (64) == nullptr);
+    assert (synth.findVoiceForNote (60) == nullptr);
+
+    // Ignore the intended 2 ms steal fade; the rest must be silent.
+    const float residual = buffer.getMagnitude (0, 1000, buffer.getNumSamples() - 1000);
+    printf ("  residual = %f\n", residual);
+    assert (residual < 1.0e-3f);
+
+    printf ("  PASS: Pending stolen note-off\n");
+}
+
+// ============================================================
+// Test 47: All-notes-off during a steal fade does not jump to unity.
+// ============================================================
+void testAllNotesOffDuringStealFade()
+{
+    printf ("Test 47: All-notes-off during steal fade ...\n");
+
+    CresizerSynthesiser synth;
+    synth.setNumVoices (1);
+    synth.setEnvelopeParameters ({ 0.001f, 0.001f, 1.0f, 0.2f });
+    synth.prepare (48000.0);
+
+    synth.startNote (60, 1.0f);
+    synth.startNote (64, 1.0f);   // starts the steal fade
+
+    // Move halfway into the 2 ms fade before cancelling it.
+    juce::AudioBuffer<float> warmup (1, 48);
+    warmup.clear();
+    juce::MidiBuffer warmupMidi;
+    synth.processBlock (warmup, warmupMidi);
+
+    synth.stopAllNotes (true);    // cancels the queued note mid-fade
+
+    juce::AudioBuffer<float> buffer (1, 4096);
+    buffer.clear();
+    juce::MidiBuffer empty;
+    synth.processBlock (buffer, empty);
+
+    const float* data = buffer.getReadPointer (0);
+    float maxDelta = 0.0f;
+    for (int sample = 1; sample < buffer.getNumSamples(); ++sample)
+        maxDelta = std::max (maxDelta, std::abs (data[sample] - data[sample - 1]));
+
+    const float residual = buffer.getMagnitude (0, 1000, buffer.getNumSamples() - 1000);
+    printf ("  max delta = %f, residual = %f\n", maxDelta, residual);
+    assert (maxDelta < 0.05f);
+    assert (residual < 1.0e-4f);
+
+    printf ("  PASS: All-notes-off during steal fade\n");
+}
+
+// ============================================================
+// Test 48: Zero-length host blocks keep queued GUI notes for later.
+// ============================================================
+void testZeroLengthBlockKeepsKeyboardEvents()
+{
+    printf ("Test 48: Zero-length block keeps GUI notes ...\n");
+
+    CresizerAudioProcessor processor;
+    processor.prepareToPlay (48000.0, 256);
+
+    processor.getKeyboardState().noteOn (1, 60, 1.0f);
+
+    juce::AudioBuffer<float> zero (2, 0);
+    juce::MidiBuffer empty;
+    processor.processBlock (zero, empty);
+
+    juce::AudioBuffer<float> block (2, 256);
+    juce::MidiBuffer blockMidi;
+    processor.processBlock (block, blockMidi);
+
+    assert (block.getMagnitude (0, 0, 256) > 1.0e-4f);
+
+    printf ("  PASS: Zero-length block keeps GUI notes\n");
+}
+
 int main()
 {
+    // APVTS parameter notifications post async updates; give them a message manager
+    // even though these tests never enter a GUI event loop.
+    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+
     printf ("=== CresizerSynth DSP Tests ===\n\n");
 
     testSineWaveValue ();
@@ -1272,6 +2109,19 @@ int main()
     testWaveformDcOffset ();
     testTriangleBandwidth ();
     testKeyboardStateThroughProcessor ();
+    testProcessorEnvelopeTiming ();
+    testHostMidiRouting ();
+    testAudioOutputContract ();
+    testBlockSizeIndependence ();
+    testPrepareToPlayChanges ();
+    testFullStateRoundTrip ();
+    testGainSmoothingMute ();
+    testConcurrentParameterAndKeyboardAccess ();
+    testEnvelopeParameterDeferral ();
+    testWaveformSwitchIsClickFree ();
+    testPendingNoteOffCancelsSteal ();
+    testAllNotesOffDuringStealFade ();
+    testZeroLengthBlockKeepsKeyboardEvents ();
 
     printf ("\n=== All tests completed ===\n");
     return 0;

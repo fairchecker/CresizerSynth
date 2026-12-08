@@ -37,32 +37,37 @@ void CresizerAudioProcessorEditor::visibilityChanged()
 
 void CresizerAudioProcessorEditor::requestKeyboardFocus()
 {
-    if (keyboardFocusGrabbed_)
-        return;
-
-    focusAttempts_ = 0;
+    // Keep polling: combo popups and host windows can take focus away later.
     startTimer (100);
 }
 
 void CresizerAudioProcessorEditor::timerCallback()
 {
-    // The peer may not exist yet; poll briefly until the window is on screen.
-    if (keyboardFocusGrabbed_ || ++focusAttempts_ > 50)
-    {
-        stopTimer();
-        return;
-    }
-
     if (! isShowing())
+    {
+        stopTimer();
+        return;
+    }
+
+    // A combo popup owns focus while it is open; stealing it back would close it.
+    if (waveformCombo_.isPopupActive() || filterTypeCombo_.isPopupActive())
         return;
 
-    keyboardComponent_.grabKeyboardFocus();
+    if (auto* peer = getPeer())
+        if (! peer->isFocused())
+            return;
 
-    if (keyboardComponent_.hasKeyboardFocus (true))
-    {
-        keyboardFocusGrabbed_ = true;
-        stopTimer();
-    }
+    auto* focused = juce::Component::getCurrentlyFocusedComponent();
+
+    // Do not steal focus from an editable slider value.
+    if (dynamic_cast<juce::TextEditor*> (focused) != nullptr)
+        return;
+
+    if (focused != nullptr && focused != this && ! isParentOf (focused))
+        return;
+
+    if (! keyboardComponent_.hasKeyboardFocus (false))
+        keyboardComponent_.grabKeyboardFocus();
 }
 
 void CresizerAudioProcessorEditor::buildControls (juce::AudioProcessorValueTreeState& apvts)
@@ -167,6 +172,18 @@ void CresizerAudioProcessorEditor::buildControls (juce::AudioProcessorValueTreeS
         filterEnabledAttachment_.reset (new juce::ButtonParameterAttachment (*enabledParam, filterEnabledButton_));
         filterEnabledAttachment_->sendInitialUpdate ();
     }
+
+    // Keep QWERTY focus on the keyboard while the user drags sliders or opens
+    // combo boxes; otherwise the first mouse click silently stops note input.
+    juce::Component* const controls[] =
+    {
+        &attackSlider_, &decaySlider_, &sustainSlider_, &releaseSlider_, &gainSlider_,
+        &waveformCombo_, &filterCutoffSlider_, &filterResonanceSlider_, &filterTypeCombo_,
+        &filterEnabledButton_
+    };
+
+    for (auto* control : controls)
+        control->setMouseClickGrabsKeyboardFocus (false);
 }
 
 void CresizerAudioProcessorEditor::paint (juce::Graphics& g)

@@ -25,8 +25,8 @@
 
 ## Приёмка (Definition of Done)
 
-- [ ] код собирается (VST3 + Standalone + тесты)
-- [ ] фильтр изменяет звук по cutoff/resonance без щелчков
-- [ ] параметры фильтра через APVTS → ParameterBridge → DSP
-- [ ] состояние фильтра сохраняется/загружается (APVTS round-trip)
-- [ ] ревью DSP-слоя пройдено
+- [x] код собирается (VST3 + Standalone + тесты)
+- [x] фильтр изменяет звук по cutoff/resonance без щелчков (`testFilterFrequencyResponse`, `testFilterCutoffSweep`)
+- [x] параметры фильтра через APVTS → ParameterBridge → DSP (`testFilterParametersAndState`, `testFilterThroughProcessor`)
+- [x] состояние фильтра сохраняется/загружается (`testFullStateRoundTrip`, pluginval Plugin state restoration)
+- [x] ревью DSP-слоя пройдено (feature-filter review + фаза 4 аудит)

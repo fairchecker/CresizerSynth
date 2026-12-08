@@ -49,8 +49,5 @@ private:
     void requestKeyboardFocus();
     void timerCallback() override;
 
-    bool keyboardFocusGrabbed_ = false;
-    int focusAttempts_ = 0;
-
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (CresizerAudioProcessorEditor)
 };
