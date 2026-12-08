@@ -125,6 +125,7 @@ void Voice::beginWaveformFade (WaveformType newWaveformType)
     previousWaveformType_ = currentWaveformType_;
     currentWaveformType_ = newWaveformType;
     oscillator.setWaveform (newWaveformType);
+    oscillator.resetWaveform (newWaveformType);
 
     const auto fadeSamples = juce::jmax (1, static_cast<int> (0.003 * sampleRate));
     waveformFadeSamplesRemaining = fadeSamples;

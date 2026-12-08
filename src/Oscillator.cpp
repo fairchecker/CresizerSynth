@@ -67,6 +67,13 @@ void Oscillator::advancePhase() noexcept
         phase_ -= juce::MathConstants<double>::twoPi;
 }
 
+void Oscillator::resetWaveform (WaveformType type) noexcept
+{
+    const auto index = static_cast<int> (type);
+    if (index >= 0 && index < static_cast<int> (waveforms_.size ()) && waveforms_[index] != nullptr)
+        waveforms_[index]->reset();
+}
+
 float Oscillator::getNextSample()
 {
     const auto value = calculateSample (currentWaveformType_);

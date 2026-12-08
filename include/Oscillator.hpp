@@ -22,6 +22,8 @@ public:
     float calculateSample (WaveformType type);
     /** Advances the phase by one sample. */
     void advancePhase() noexcept;
+    /** Clears a waveform's internal state before a crossfade starts. */
+    void resetWaveform (WaveformType type) noexcept;
 
 private:
     double phase_ = 0.0;
