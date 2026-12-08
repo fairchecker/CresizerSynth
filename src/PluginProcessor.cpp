@@ -13,12 +13,14 @@ CresizerAudioProcessor::CresizerAudioProcessor()
     synthesiser_.setNumVoices (8);
 }
 
-void CresizerAudioProcessor::prepareToPlay (double sampleRate, int)
+void CresizerAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
     synthesiser_.prepare (sampleRate);
 
-    // Enough for typical host MIDI plus GUI keyboard events; avoids audio-thread growth.
-    mergedMidi_.ensureSize (4096);
+    // Reserve for dense host MIDI plus GUI keyboard events; avoids audio-thread
+    // growth for reasonable blocks. (A sysex flood can still grow the buffer.)
+    const auto midiCapacity = static_cast<size_t> (juce::jmax (64, samplesPerBlock)) * 8 + 4096;
+    mergedMidi_.ensureSize (midiCapacity);
 
     masterGain.reset (sampleRate, 0.02);
     masterGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (bridge.read().masterGainDb, -120.0f));
@@ -33,6 +35,10 @@ void CresizerAudioProcessor::releaseResources()
 void CresizerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
 {
     juce::ScopedNoDenormals noDenormals;
+
+    // Some hosts send empty cycles; keep queued GUI events for the next block.
+    if (buffer.getNumSamples() == 0)
+        return;
 
     // Merge on-screen / QWERTY note events with MIDI arriving from the host.
     // mergedMidi_ keeps its capacity, so injecting GUI notes stays allocation-free.

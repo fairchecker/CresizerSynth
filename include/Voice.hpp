@@ -34,6 +34,7 @@ public:
         return currentNote >= 0 || pendingNote >= 0 || fadeSamplesRemaining > 0;
     }
     int  getCurrentNote() const noexcept { return currentNote; }
+    int  getPendingNote() const noexcept { return pendingNote; }
 
     void setStartOrder (uint64_t order) noexcept { startOrder_ = order; }
     uint64_t getStartOrder() const noexcept { return startOrder_; }
@@ -58,6 +59,15 @@ private:
     float velocity = 0.0f;
     WaveformType currentWaveformType_ = WaveformType::sine;
     uint64_t startOrder_ = 0;
+
+    // Waveform switch crossfade (3 ms) so automation does not step the output.
+    WaveformType previousWaveformType_ = WaveformType::sine;
+    WaveformType pendingWaveformType_ = WaveformType::sine;
+    bool hasPendingWaveform_ = false;
+    int waveformFadeSamplesRemaining = 0;
+    float waveformFadeGain = 0.0f;
+    float waveformFadeStep = 0.0f;
+    void beginWaveformFade (WaveformType newWaveformType);
 
     // Declick state for stolen voices.
     int pendingNote = -1;

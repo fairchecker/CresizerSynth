@@ -81,7 +81,19 @@ void CresizerSynthesiser::startNote (int midiNoteNumber, float velocity)
 void CresizerSynthesiser::stopNote (int midiNoteNumber, bool allowTailOff)
 {
     if (auto* voice = findVoiceForNote (midiNoteNumber))
+    {
         voice->stopNote (0.0f, allowTailOff);
+        return;
+    }
+
+    // A note shorter than the steal fade lives only in pendingNote; its
+    // note-off must cancel that queued note instead of being dropped.
+    for (auto& voice : voices)
+        if (voice.getPendingNote() == midiNoteNumber)
+        {
+            voice.cancelPendingNote();
+            return;
+        }
 }
 
 void CresizerSynthesiser::stopAllNotes (bool allowTailOff)

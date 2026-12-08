@@ -38,14 +38,22 @@ public:
     /** Apply on the audio thread, or while rendering is stopped. */
     void setParameters (const Parameters& newParameters);
 
-    void noteOn()  { adsr.noteOn(); }
-    void noteOff() { adsr.noteOff(); }
+    void noteOn()  { applyParameters(); adsr.noteOn(); }
+    void noteOff() { applyParameters(); adsr.noteOff(); }
     void reset()   { adsr.reset(); }
 
     bool  isActive() const  { return adsr.isActive(); }
     float getNextSample()   { return adsr.getNextSample(); }
 
 private:
+    // juce::ADSR requires stable parameters during a note. While a voice is
+    // active, store the latest values and apply them at the next note-on/off.
+    void applyParameters()
+    {
+        adsr.setParameters ({ parameters.attack, parameters.decay,
+                              parameters.sustain, parameters.release });
+    }
+
     juce::ADSR adsr;
     Parameters parameters;
 };

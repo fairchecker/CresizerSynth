@@ -33,6 +33,12 @@ void Voice::startNote (int midiNoteNumber, float newVelocity)
     oscillator.reset();
     filter.reset();
 
+    previousWaveformType_ = currentWaveformType_;
+    hasPendingWaveform_ = false;
+    waveformFadeSamplesRemaining = 0;
+    waveformFadeGain = 0.0f;
+    waveformFadeStep = 0.0f;
+
     envelope.reset();
     envelope.noteOn();
 }
@@ -101,6 +107,12 @@ void Voice::reset()
     currentNote = -1;
     velocity = 0.0f;
 
+    previousWaveformType_ = currentWaveformType_;
+    hasPendingWaveform_ = false;
+    waveformFadeSamplesRemaining = 0;
+    waveformFadeGain = 0.0f;
+    waveformFadeStep = 0.0f;
+
     pendingNote = -1;
     pendingVelocity = 0.0f;
     fadeSamplesRemaining = 0;
@@ -108,13 +120,46 @@ void Voice::reset()
     fadeStep = 0.0f;
 }
 
+void Voice::beginWaveformFade (WaveformType newWaveformType)
+{
+    previousWaveformType_ = currentWaveformType_;
+    currentWaveformType_ = newWaveformType;
+    oscillator.setWaveform (newWaveformType);
+
+    const auto fadeSamples = juce::jmax (1, static_cast<int> (0.003 * sampleRate));
+    waveformFadeSamplesRemaining = fadeSamples;
+    waveformFadeGain = 0.0f;
+    waveformFadeStep = 1.0f / static_cast<float> (fadeSamples);
+}
+
 void Voice::setWaveform (WaveformType newWaveformType)
 {
-    if (currentWaveformType_ != newWaveformType)
+    if (newWaveformType == currentWaveformType_)
+    {
+        // Switching back to the audible waveform cancels a queued change.
+        hasPendingWaveform_ = false;
+        return;
+    }
+
+    if (! isVoiceActive())
     {
         currentWaveformType_ = newWaveformType;
+        previousWaveformType_ = newWaveformType;
+        hasPendingWaveform_ = false;
+        waveformFadeSamplesRemaining = 0;
         oscillator.setWaveform (newWaveformType);
+        return;
     }
+
+    if (waveformFadeSamplesRemaining > 0)
+    {
+        // Finish the current crossfade first; a second jump inside 3 ms is rare.
+        pendingWaveformType_ = newWaveformType;
+        hasPendingWaveform_ = true;
+        return;
+    }
+
+    beginWaveformFade (newWaveformType);
 }
 
 void Voice::setEnvelopeParameters (const Envelope::Parameters& newParameters)
@@ -137,7 +182,34 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& buffer, int startSample, 
     for (int sample = 0; sample < numSamples; ++sample)
     {
         const auto env = envelope.getNextSample();
-        const auto filtered = filter.processSample (oscillator.getNextSample());
+
+        const auto newOsc = oscillator.calculateSample (currentWaveformType_);
+        auto oscSample = newOsc;
+
+        if (waveformFadeSamplesRemaining > 0)
+        {
+            const auto oldOsc = oscillator.calculateSample (previousWaveformType_);
+            oscSample = oldOsc + (newOsc - oldOsc) * waveformFadeGain;
+
+            waveformFadeGain = juce::jmin (1.0f, waveformFadeGain + waveformFadeStep);
+            --waveformFadeSamplesRemaining;
+
+            if (waveformFadeSamplesRemaining == 0)
+            {
+                previousWaveformType_ = currentWaveformType_;
+
+                if (hasPendingWaveform_)
+                {
+                    const auto pending = pendingWaveformType_;
+                    hasPendingWaveform_ = false;
+                    beginWaveformFade (pending);
+                }
+            }
+        }
+
+        oscillator.advancePhase();
+
+        const auto filtered = filter.processSample (oscSample);
         auto value = filtered * env * velocity * kVoiceHeadroom;
 
         if (fadeSamplesRemaining > 0)
@@ -146,12 +218,23 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& buffer, int startSample, 
             fadeGain = juce::jmax (0.0f, fadeGain - fadeStep);
             --fadeSamplesRemaining;
 
-            if (fadeSamplesRemaining == 0 && pendingNote >= 0)
+            if (fadeSamplesRemaining == 0)
             {
-                const int note = pendingNote;
-                const float pendingVel = pendingVelocity;
-                reset();
-                startNote (note, pendingVel);
+                if (pendingNote >= 0)
+                {
+                    const int note = pendingNote;
+                    const float pendingVel = pendingVelocity;
+                    reset();
+                    startNote (note, pendingVel);
+                }
+                else
+                {
+                    // The steal was cancelled (all-notes-off / short note):
+                    // finish into silence instead of jumping back to unity.
+                    envelope.reset();
+                    currentNote = -1;
+                    fadeGain = 0.0f;
+                }
             }
         }
 

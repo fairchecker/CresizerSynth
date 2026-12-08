@@ -749,6 +749,23 @@ void testNoAllocationInProcessBlock()
     printf ("  allocations = %d\n", allocationCount.load());
     assert (allocationCount.load() == 0);
 
+    // Dense host MIDI must fit the per-block reserve as well.
+    juce::MidiBuffer denseMidi;
+    for (int event = 0; event < 200; ++event)
+    {
+        const int note = 48 + (event % 24);
+        denseMidi.addEvent (juce::MidiMessage::noteOn (1, note, 0.5f), event * 2);
+        denseMidi.addEvent (juce::MidiMessage::noteOff (1, note), event * 2 + 1);
+    }
+
+    allocationCount.store (0);
+    countingAllocations.store (true);
+    processor.processBlock (buffer, denseMidi);
+    countingAllocations.store (false);
+
+    printf ("  dense block allocations = %d\n", allocationCount.load());
+    assert (allocationCount.load() == 0);
+
     printf ("  PASS: No allocation in processBlock\n");
 }
 
@@ -881,6 +898,12 @@ void testParameterAutomationIsClickFree()
         setParam (ParamID::filterResonance, t);
         setParam (ParamID::filterType, (block / 50) % 2 == 0 ? 0.0f : 1.0f);
         setParam (ParamID::filterEnabled, 1.0f);
+
+        // ADSR automation must not jump a sounding envelope.
+        setParam (ParamID::attack, 0.001f + 0.2f * t);
+        setParam (ParamID::decay, 0.01f + 0.2f * (1.0f - t));
+        setParam (ParamID::sustain, t);
+        setParam (ParamID::release, 0.01f + 0.5f * t);
 
         buffer.clear();
         juce::MidiBuffer empty;
@@ -1853,6 +1876,193 @@ void testConcurrentParameterAndKeyboardAccess()
     printf ("  PASS: Concurrent parameter and keyboard access\n");
 }
 
+// ============================================================
+// Test 44: ADSR parameter changes are deferred until between notes.
+// ============================================================
+void testEnvelopeParameterDeferral()
+{
+    printf ("Test 44: Envelope parameter deferral ...\n");
+
+    constexpr double sampleRate = 48000.0;
+    Envelope envelope;
+    envelope.prepare (sampleRate);
+    envelope.setParameters ({ 0.001f, 0.001f, 1.0f, 0.001f });
+    envelope.reset();
+    envelope.noteOn();
+
+    for (int sample = 0; sample < 1000; ++sample)
+        envelope.getNextSample();
+
+    // Changing sustain while the note is sounding must not jump the level.
+    envelope.setParameters ({ 0.001f, 0.001f, 0.0f, 0.001f });
+    const float held = envelope.getNextSample();
+    printf ("  level after deferred sustain change = %f\n", held);
+    assert (held > 0.9f);
+
+    // noteOff() applies the latest release; the note then ends.
+    envelope.noteOff();
+    for (int sample = 0; sample < 1000; ++sample)
+        envelope.getNextSample();
+    assert (! envelope.isActive());
+
+    // The next note uses the new parameters (sustain 0).
+    envelope.reset();
+    envelope.noteOn();
+    float level = 1.0f;
+    for (int sample = 0; sample < 1000; ++sample)
+        level = envelope.getNextSample();
+    assert (level < 0.01f);
+
+    printf ("  PASS: Envelope parameter deferral\n");
+}
+
+// ============================================================
+// Test 45: Switching waveform mid-note crossfades instead of stepping.
+// ============================================================
+void testWaveformSwitchIsClickFree()
+{
+    printf ("Test 45: Waveform switch crossfade ...\n");
+
+    CresizerAudioProcessor processor;
+    auto setParam = [&] (const char* id, float value)
+    {
+        auto* parameter = processor.getAPVTS().getParameter (id);
+        assert (parameter != nullptr);
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    };
+
+    setParam (ParamID::attack, 0.001f);
+    setParam (ParamID::decay, 0.01f);
+    setParam (ParamID::sustain, 1.0f);
+    setParam (ParamID::release, 0.2f);
+    setParam (ParamID::gain, 0.0f);
+    setParam (ParamID::waveform, 0.0f);
+    setParam (ParamID::filterEnabled, 0.0f);
+
+    constexpr int blockSize = 5000;
+    processor.prepareToPlay (48000.0, blockSize);
+
+    juce::AudioBuffer<float> before (2, blockSize);
+    juce::MidiBuffer noteOn;
+    noteOn.addEvent (juce::MidiMessage::noteOn (1, 69, 1.0f), 0);
+    processor.processBlock (before, noteOn);
+
+    setParam (ParamID::waveform, 1.0f);   // sine -> saw at a non-zero phase
+
+    juce::AudioBuffer<float> after (2, blockSize);
+    juce::MidiBuffer empty;
+    processor.processBlock (after, empty);
+
+    const float boundary = std::abs (after.getSample (0, 0) - before.getSample (0, blockSize - 1));
+
+    float steady = 0.0f;
+    for (int sample = 1000; sample < blockSize; ++sample)
+        steady = std::max (steady, std::abs (before.getSample (0, sample)
+                                             - before.getSample (0, sample - 1)));
+
+    printf ("  boundary delta = %f, steady delta = %f\n", boundary, steady);
+    assert (boundary < 0.05f);
+
+    printf ("  PASS: Waveform switch crossfade\n");
+}
+
+// ============================================================
+// Test 46: A short stolen note's note-off cancels the queued steal.
+// ============================================================
+void testPendingNoteOffCancelsSteal()
+{
+    printf ("Test 46: Pending stolen note-off ...\n");
+
+    CresizerSynthesiser synth;
+    synth.setNumVoices (1);
+    synth.prepare (48000.0);
+
+    synth.startNote (60, 1.0f);
+    synth.startNote (64, 1.0f);   // queued behind the 2 ms steal fade
+    synth.stopNote (64, true);    // shorter than the fade
+
+    juce::AudioBuffer<float> buffer (1, 48000);
+    buffer.clear();
+    juce::MidiBuffer empty;
+    synth.processBlock (buffer, empty);
+
+    assert (synth.findVoiceForNote (64) == nullptr);
+    assert (synth.findVoiceForNote (60) == nullptr);
+
+    // Ignore the intended 2 ms steal fade; the rest must be silent.
+    const float residual = buffer.getMagnitude (0, 1000, buffer.getNumSamples() - 1000);
+    printf ("  residual = %f\n", residual);
+    assert (residual < 1.0e-3f);
+
+    printf ("  PASS: Pending stolen note-off\n");
+}
+
+// ============================================================
+// Test 47: All-notes-off during a steal fade does not jump to unity.
+// ============================================================
+void testAllNotesOffDuringStealFade()
+{
+    printf ("Test 47: All-notes-off during steal fade ...\n");
+
+    CresizerSynthesiser synth;
+    synth.setNumVoices (1);
+    synth.setEnvelopeParameters ({ 0.001f, 0.001f, 1.0f, 0.2f });
+    synth.prepare (48000.0);
+
+    synth.startNote (60, 1.0f);
+    synth.startNote (64, 1.0f);   // starts the steal fade
+
+    // Move halfway into the 2 ms fade before cancelling it.
+    juce::AudioBuffer<float> warmup (1, 48);
+    warmup.clear();
+    juce::MidiBuffer warmupMidi;
+    synth.processBlock (warmup, warmupMidi);
+
+    synth.stopAllNotes (true);    // cancels the queued note mid-fade
+
+    juce::AudioBuffer<float> buffer (1, 4096);
+    buffer.clear();
+    juce::MidiBuffer empty;
+    synth.processBlock (buffer, empty);
+
+    const float* data = buffer.getReadPointer (0);
+    float maxDelta = 0.0f;
+    for (int sample = 1; sample < buffer.getNumSamples(); ++sample)
+        maxDelta = std::max (maxDelta, std::abs (data[sample] - data[sample - 1]));
+
+    const float residual = buffer.getMagnitude (0, 1000, buffer.getNumSamples() - 1000);
+    printf ("  max delta = %f, residual = %f\n", maxDelta, residual);
+    assert (maxDelta < 0.05f);
+    assert (residual < 1.0e-4f);
+
+    printf ("  PASS: All-notes-off during steal fade\n");
+}
+
+// ============================================================
+// Test 48: Zero-length host blocks keep queued GUI notes for later.
+// ============================================================
+void testZeroLengthBlockKeepsKeyboardEvents()
+{
+    printf ("Test 48: Zero-length block keeps GUI notes ...\n");
+
+    CresizerAudioProcessor processor;
+    processor.prepareToPlay (48000.0, 256);
+
+    processor.getKeyboardState().noteOn (1, 60, 1.0f);
+
+    juce::AudioBuffer<float> zero (2, 0);
+    juce::MidiBuffer empty;
+    processor.processBlock (zero, empty);
+
+    juce::AudioBuffer<float> block (2, 256);
+    juce::MidiBuffer blockMidi;
+    processor.processBlock (block, blockMidi);
+
+    assert (block.getMagnitude (0, 0, 256) > 1.0e-4f);
+
+    printf ("  PASS: Zero-length block keeps GUI notes\n");
+}
+
 int main()
 {
     // APVTS parameter notifications post async updates; give them a message manager
@@ -1904,6 +2114,11 @@ int main()
     testFullStateRoundTrip ();
     testGainSmoothingMute ();
     testConcurrentParameterAndKeyboardAccess ();
+    testEnvelopeParameterDeferral ();
+    testWaveformSwitchIsClickFree ();
+    testPendingNoteOffCancelsSteal ();
+    testAllNotesOffDuringStealFade ();
+    testZeroLengthBlockKeepsKeyboardEvents ();
 
     printf ("\n=== All tests completed ===\n");
     return 0;

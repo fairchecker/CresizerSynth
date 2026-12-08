@@ -51,18 +51,25 @@ void Oscillator::setWaveform(WaveformType newWaveformType)
         currentWaveformType_ = newWaveformType;
 }
 
-float Oscillator::getNextSample()
+float Oscillator::calculateSample (WaveformType type)
 {
-    const WaveformType type = currentWaveformType_;
     const auto index = static_cast<int> (type);
-    double value = 0.0;
-
     if (index >= 0 && index < static_cast<int> (waveforms_.size ()) && waveforms_[index] != nullptr)
-        value = waveforms_[index]->calculate (phase_, phase_increment_);
+        return static_cast<float> (waveforms_[index]->calculate (phase_, phase_increment_));
 
+    return 0.0f;
+}
+
+void Oscillator::advancePhase() noexcept
+{
     phase_ += phase_increment_;
     if (phase_ >= juce::MathConstants<double>::twoPi)
         phase_ -= juce::MathConstants<double>::twoPi;
+}
 
-    return static_cast<float> (value);
+float Oscillator::getNextSample()
+{
+    const auto value = calculateSample (currentWaveformType_);
+    advancePhase();
+    return value;
 }

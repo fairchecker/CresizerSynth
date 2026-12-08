@@ -3,17 +3,18 @@
 void Envelope::prepare (double sampleRate)
 {
     adsr.setSampleRate (sampleRate);
-    adsr.setParameters ({ parameters.attack, parameters.decay, parameters.sustain, parameters.release });
+    applyParameters();
 }
 
 void Envelope::setParameters (const Parameters& newParameters)
 {
-    // Only update ADSR when at least one parameter value changes.
-    if (parameters != newParameters) {
-        parameters = newParameters;
-        adsr.setParameters ({ parameters.attack,
-                            parameters.decay,
-                            parameters.sustain,
-                            parameters.release });
-    }
+    if (parameters == newParameters)
+        return;
+
+    parameters = newParameters;
+
+    // Updating a running juce::ADSR can jump the envelope level (especially a
+    // sustain change). Apply changes only between notes.
+    if (! adsr.isActive())
+        applyParameters();
 }
