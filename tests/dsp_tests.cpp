@@ -1235,11 +1235,88 @@ void testKeyboardStateThroughProcessor()
 }
 
 // ============================================================
-// Test 36: Host MIDI routing honours sample offsets and note-off tails.
+// Test 36: APVTS envelope parameters reach the audible envelope.
+// ============================================================
+void testProcessorEnvelopeTiming()
+{
+    printf ("Test 36: Processor envelope timing ...\n");
+
+    constexpr double sampleRate = 48000.0;
+
+    auto setParam = [] (CresizerAudioProcessor& processor, const char* id, float value)
+    {
+        auto* parameter = processor.getAPVTS().getParameter (id);
+        assert (parameter != nullptr);
+        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    };
+
+    auto render = [&] (float attack, float decay, float sustain, float release,
+                       double durationSeconds, double noteOffSeconds)
+    {
+        const int totalSamples = static_cast<int> (durationSeconds * sampleRate);
+        CresizerAudioProcessor processor;
+        setParam (processor, ParamID::attack, attack);
+        setParam (processor, ParamID::decay, decay);
+        setParam (processor, ParamID::sustain, sustain);
+        setParam (processor, ParamID::release, release);
+        setParam (processor, ParamID::gain, 0.0f);
+        setParam (processor, ParamID::waveform, 0.0f);
+
+        processor.prepareToPlay (sampleRate, totalSamples);
+
+        juce::AudioBuffer<float> buffer (2, totalSamples);
+        juce::MidiBuffer midi;
+        midi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+
+        if (noteOffSeconds > 0.0)
+            midi.addEvent (juce::MidiMessage::noteOff (1, 60),
+                           static_cast<int> (noteOffSeconds * sampleRate));
+
+        processor.processBlock (buffer, midi);
+
+        return buffer;
+    };
+
+    auto peakBetween = [] (const juce::AudioBuffer<float>& buffer, double startSeconds, double endSeconds)
+    {
+        const int start = static_cast<int> (startSeconds * sampleRate);
+        const int end = juce::jmin (buffer.getNumSamples(), static_cast<int> (endSeconds * sampleRate));
+        return buffer.getMagnitude (0, start, end - start);
+    };
+
+    // Attack = 2 s: the level must rise across the whole attack.
+    const auto attackRender = render (2.0f, 0.01f, 1.0f, 0.01f, 2.6, 0.0);
+    const float earlyAttack = peakBetween (attackRender, 0.0, 0.1);
+    const float midAttack = peakBetween (attackRender, 0.9, 1.1);
+    const float endAttack = peakBetween (attackRender, 1.9, 2.1);
+    printf ("  attack peaks: start=%f mid=%f end=%f\n", earlyAttack, midAttack, endAttack);
+    assert (earlyAttack < midAttack && midAttack < endAttack);
+    assert (midAttack > earlyAttack * 4.0f);
+    assert (endAttack > midAttack * 1.5f);
+
+    // Sustain = 0: after decay the held note must be silent.
+    const auto sustainZero = render (0.001f, 0.05f, 0.0f, 0.01f, 1.0, 0.0);
+    assert (peakBetween (sustainZero, 0.5, 0.9) < 1.0e-4f);
+
+    // Release = 2 s: a held note keeps a tail and then fades out.
+    const auto releaseRender = render (0.001f, 0.01f, 1.0f, 2.0f, 3.0, 0.5);
+    const float held = peakBetween (releaseRender, 0.3, 0.5);
+    const float tail = peakBetween (releaseRender, 1.3, 1.5);
+    const float gone = peakBetween (releaseRender, 2.7, 3.0);
+    printf ("  release peaks: held=%f tail=%f gone=%f\n", held, tail, gone);
+    assert (held > 0.1f);
+    assert (tail > 0.03f && tail < held);
+    assert (gone < 1.0e-3f);
+
+    printf ("  PASS: Processor envelope timing\n");
+}
+
+// ============================================================
+// Test 37: Host MIDI routing honours sample offsets and note-off tails.
 // ============================================================
 void testHostMidiRouting()
 {
-    printf ("Test 36: Host MIDI routing ...\n");
+    printf ("Test 37: Host MIDI routing ...\n");
 
     CresizerAudioProcessor processor;
     processor.prepareToPlay (48000.0, 512);
@@ -1284,11 +1361,11 @@ void testHostMidiRouting()
 }
 
 // ============================================================
-// Test 37: The processor owns the host output buffer.
+// Test 38: The processor owns the host output buffer.
 // ============================================================
 void testAudioOutputContract()
 {
-    printf ("Test 37: Audio output contract ...\n");
+    printf ("Test 38: Audio output contract ...\n");
 
     CresizerAudioProcessor processor;
     processor.prepareToPlay (48000.0, 256);
@@ -1337,11 +1414,11 @@ void testAudioOutputContract()
 }
 
 // ============================================================
-// Test 38: Rendering is independent of the host block size.
+// Test 39: Rendering is independent of the host block size.
 // ============================================================
 void testBlockSizeIndependence()
 {
-    printf ("Test 38: Block-size independence ...\n");
+    printf ("Test 39: Block-size independence ...\n");
 
     constexpr double sampleRate = 48000.0;
     constexpr int totalSamples = 4096;
@@ -1394,11 +1471,11 @@ void testBlockSizeIndependence()
 }
 
 // ============================================================
-// Test 39: prepareToPlay resets state and adapts to rate/size changes.
+// Test 40: prepareToPlay resets state and adapts to rate/size changes.
 // ============================================================
 void testPrepareToPlayChanges()
 {
-    printf ("Test 39: prepareToPlay changes ...\n");
+    printf ("Test 40: prepareToPlay changes ...\n");
 
     CresizerAudioProcessor processor;
     processor.prepareToPlay (44100.0, 64);
@@ -1438,11 +1515,11 @@ void testPrepareToPlayChanges()
 }
 
 // ============================================================
-// Test 40: Every APVTS parameter survives a state round-trip.
+// Test 41: Every APVTS parameter survives a state round-trip.
 // ============================================================
 void testFullStateRoundTrip()
 {
-    printf ("Test 40: Full state round-trip ...\n");
+    printf ("Test 41: Full state round-trip ...\n");
 
     auto setParam = [] (CresizerAudioProcessor& processor, const char* id, float value)
     {
@@ -1539,11 +1616,11 @@ void testFullStateRoundTrip()
 }
 
 // ============================================================
-// Test 41: Concurrent host automation + GUI keyboard + audio thread.
+// Test 42: Concurrent host automation + GUI keyboard + audio thread.
 // ============================================================
 void testConcurrentParameterAndKeyboardAccess()
 {
-    printf ("Test 41: Concurrent parameter and keyboard access ...\n");
+    printf ("Test 42: Concurrent parameter and keyboard access ...\n");
 
     CresizerAudioProcessor processor;
     processor.prepareToPlay (48000.0, 256);
@@ -1675,6 +1752,7 @@ int main()
     testWaveformDcOffset ();
     testTriangleBandwidth ();
     testKeyboardStateThroughProcessor ();
+    testProcessorEnvelopeTiming ();
     testHostMidiRouting ();
     testAudioOutputContract ();
     testBlockSizeIndependence ();
