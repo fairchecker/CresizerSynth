@@ -1327,14 +1327,20 @@ void testHostMidiRouting()
     noteOn.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 128);
     processor.processBlock (buffer, noteOn);
 
+    const float held = buffer.getMagnitude (0, 128, 384);
     assert (buffer.getMagnitude (0, 0, 128) == 0.0f);
-    assert (buffer.getMagnitude (0, 128, 384) > 1.0e-4f);
+    assert (held > 1.0e-4f);
 
     juce::MidiBuffer noteOff;
     noteOff.addEvent (juce::MidiMessage::noteOff (1, 60), 0);
     processor.processBlock (buffer, noteOff);
 
-    float magnitude = buffer.getMagnitude (0, 0, 512);
+    // A note-off must start the release tail, not hard-cut the voice.
+    const float firstTail = buffer.getMagnitude (0, 0, 512);
+    printf ("  held = %f, first tail = %f\n", held, firstTail);
+    assert (firstTail > held * 0.5f);
+
+    float magnitude = firstTail;
     for (int block = 0; block < 100 && magnitude > 1.0e-5f; ++block)
     {
         juce::MidiBuffer empty;
@@ -1356,6 +1362,31 @@ void testHostMidiRouting()
     cut.addEvent (juce::MidiMessage::allSoundOff (1), 64);
     processor.processBlock (buffer, cut);
     assert (buffer.getMagnitude (0, 64, 448) == 0.0f);
+
+    // A note-on with velocity 0 is a legal note-off in MIDI 1.0.
+    juce::MidiBuffer velocityZeroOn;
+    velocityZeroOn.addEvent (juce::MidiMessage::noteOn (1, 65, 1.0f), 0);
+    processor.processBlock (buffer, velocityZeroOn);
+    const float velocityZeroHeld = buffer.getMagnitude (0, 0, 512);
+    assert (velocityZeroHeld > 1.0e-4f);
+
+    juce::MidiBuffer velocityZeroOff;
+    velocityZeroOff.addEvent (juce::MidiMessage::noteOn (1, 65, 0.0f), 0);
+    processor.processBlock (buffer, velocityZeroOff);
+    const float velocityZeroTail = buffer.getMagnitude (0, 0, 512);
+    printf ("  velocity-0 held = %f, tail = %f\n", velocityZeroHeld, velocityZeroTail);
+    assert (velocityZeroTail > velocityZeroHeld * 0.5f);
+
+    magnitude = velocityZeroTail;
+    for (int block = 0; block < 100 && magnitude > 1.0e-5f; ++block)
+    {
+        juce::MidiBuffer empty;
+        buffer.clear();
+        processor.processBlock (buffer, empty);
+        magnitude = buffer.getMagnitude (0, 0, 512);
+    }
+
+    assert (magnitude < 1.0e-4f);
 
     printf ("  PASS: Host MIDI routing\n");
 }
@@ -1510,6 +1541,20 @@ void testPrepareToPlayChanges()
     singleMidi.addEvent (juce::MidiMessage::noteOn (1, 64, 1.0f), 0);
     processor.processBlock (single, singleMidi);
     assert (std::isfinite (single.getSample (0, 0)));
+
+    // Low and high host rates must stay finite (filter clamps at 8 kHz).
+    for (const double rate : { 8000.0, 22050.0, 192000.0 })
+    {
+        processor.prepareToPlay (rate, 128);
+
+        juce::AudioBuffer<float> block (2, 128);
+        juce::MidiBuffer blockMidi;
+        blockMidi.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+        processor.processBlock (block, blockMidi);
+
+        for (int sample = 0; sample < block.getNumSamples(); ++sample)
+            assert (std::isfinite (block.getSample (0, sample)));
+    }
 
     printf ("  PASS: prepareToPlay changes\n");
 }
@@ -1669,7 +1714,60 @@ void testConcurrentParameterAndKeyboardAccess()
     printf ("Test 43: Concurrent parameter and keyboard access ...\n");
 
     CresizerAudioProcessor processor;
+
+    auto setParam = [&processor] (const char* id, float value)
+    {
+        if (auto* parameter = processor.getAPVTS().getParameter (id))
+            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+    };
+
+    setParam (ParamID::attack, 0.001f);
+    setParam (ParamID::decay, 0.01f);
+    setParam (ParamID::sustain, 1.0f);
+    setParam (ParamID::release, 0.2f);
+    setParam (ParamID::waveform, 0.0f);
+    setParam (ParamID::filterEnabled, 0.0f);
+    setParam (ParamID::gain, -60.0f);
+
     processor.prepareToPlay (48000.0, 256);
+
+    // Prove the two concurrent paths work before stressing them: a GUI
+    // keyboard note must be audible, and host gain automation must change it.
+    juce::AudioBuffer<float> probe (2, 256);
+    processor.getKeyboardState().noteOn (1, 60, 0.8f);
+
+    for (int block = 0; block < 8; ++block)
+    {
+        juce::MidiBuffer empty;
+        probe.clear();
+        processor.processBlock (probe, empty);
+    }
+
+    const float quiet = probe.getMagnitude (0, 0, 256);
+    setParam (ParamID::gain, 0.0f);
+
+    for (int block = 0; block < 8; ++block)
+    {
+        juce::MidiBuffer empty;
+        probe.clear();
+        processor.processBlock (probe, empty);
+    }
+
+    const float loud = probe.getMagnitude (0, 0, 256);
+    printf ("  keyboard/gain probe: quiet=%f loud=%f\n", quiet, loud);
+    assert (quiet > 1.0e-5f);
+    assert (loud > quiet * 10.0f);
+
+    processor.getKeyboardState().noteOff (1, 60, 0.0f);
+
+    for (int block = 0; block < 64; ++block)
+    {
+        juce::MidiBuffer empty;
+        probe.clear();
+        processor.processBlock (probe, empty);
+    }
+
+    assert (probe.getMagnitude (0, 0, 256) < 1.0e-4f);
 
     std::atomic<bool> start { false };
     std::atomic<bool> controlDone { false };
