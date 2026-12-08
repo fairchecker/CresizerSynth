@@ -11,6 +11,22 @@ CresizerAudioProcessor::CresizerAudioProcessor()
       bridge (apvts)
 {
     synthesiser_.setNumVoices (8);
+    keyboardState_.addListener (this);
+}
+
+CresizerAudioProcessor::~CresizerAudioProcessor()
+{
+    keyboardState_.removeListener (this);
+}
+
+void CresizerAudioProcessor::handleNoteOn (juce::MidiKeyboardState*, int, int, float)
+{
+    keyboardEventsPending.fetch_add (1, std::memory_order_release);
+}
+
+void CresizerAudioProcessor::handleNoteOff (juce::MidiKeyboardState*, int, int, float)
+{
+    keyboardEventsPending.fetch_add (1, std::memory_order_release);
 }
 
 void CresizerAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
@@ -44,7 +60,12 @@ void CresizerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     // mergedMidi_ keeps its capacity, so injecting GUI notes stays allocation-free.
     mergedMidi_.clear();
     mergedMidi_.addEvents (midiMessages, 0, -1, 0);
-    keyboardState_.processNextMidiBuffer (mergedMidi_, 0, buffer.getNumSamples(), true);
+
+    // MidiKeyboardState's process call takes a short lock, so skip it on silent
+    // blocks. Host MIDI still updates the on-screen keyboard state.
+    const bool guiEventsPending = keyboardEventsPending.exchange (0, std::memory_order_acq_rel) > 0;
+    if (guiEventsPending || ! midiMessages.isEmpty())
+        keyboardState_.processNextMidiBuffer (mergedMidi_, 0, buffer.getNumSamples(), true);
 
     const auto params = bridge.read();
 

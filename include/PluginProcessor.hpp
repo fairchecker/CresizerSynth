@@ -1,16 +1,18 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <atomic>
 
 #include "Synthesiser.hpp"
 #include "params/ParameterLayout.hpp"
 #include "integration/ParameterBridge.hpp"
 
-class CresizerAudioProcessor : public juce::AudioProcessor
+class CresizerAudioProcessor : public juce::AudioProcessor,
+                               private juce::MidiKeyboardState::Listener
 {
 public:
     CresizerAudioProcessor();
-    ~CresizerAudioProcessor() override = default;
+    ~CresizerAudioProcessor() override;
 
     void prepareToPlay (double sampleRate, int samplesPerBlock) override;
     void releaseResources() override;
@@ -39,10 +41,16 @@ public:
     juce::MidiKeyboardState& getKeyboardState() noexcept { return keyboardState_; }
 
 private:
+    void handleNoteOn (juce::MidiKeyboardState* source, int midiChannel,
+                       int midiNoteNumber, float velocity) override;
+    void handleNoteOff (juce::MidiKeyboardState* source, int midiChannel,
+                        int midiNoteNumber, float velocity) override;
+
     juce::AudioProcessorValueTreeState apvts;   // ОБЯЗАТЕЛЬНО объявлен раньше bridge
     ParameterBridge bridge;
     CresizerSynthesiser synthesiser_;
     juce::MidiKeyboardState keyboardState_;
+    std::atomic<int> keyboardEventsPending { 0 };
     juce::MidiBuffer mergedMidi_;   // preallocated: host MIDI + GUI keyboard events
     juce::SmoothedValue<float> masterGain;
 
