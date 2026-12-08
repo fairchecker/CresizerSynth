@@ -1301,7 +1301,7 @@ void testProcessorEnvelopeTiming()
         return buffer;
     };
 
-    auto peakBetween = [] (const juce::AudioBuffer<float>& buffer, double startSeconds, double endSeconds)
+    auto peakBetween = [&] (const juce::AudioBuffer<float>& buffer, double startSeconds, double endSeconds)
     {
         const int start = static_cast<int> (startSeconds * sampleRate);
         const int end = juce::jmin (buffer.getNumSamples(), static_cast<int> (endSeconds * sampleRate));
@@ -1478,7 +1478,7 @@ void testBlockSizeIndependence()
     constexpr double sampleRate = 48000.0;
     constexpr int totalSamples = 4096;
 
-    auto renderInto = [] (juce::AudioBuffer<float>& output, int blockSize, int preparedBlockSize)
+    auto renderInto = [&] (juce::AudioBuffer<float>& output, int blockSize, int preparedBlockSize)
     {
         CresizerAudioProcessor processor;
         processor.prepareToPlay (sampleRate, preparedBlockSize);
@@ -1926,7 +1926,7 @@ void testWaveformSwitchIsClickFree()
 
     constexpr int blockSize = 5000;
 
-    auto boundaryFor = [] (int targetWaveform)
+    auto boundaryFor = [&] (int targetWaveform)
     {
         CresizerAudioProcessor processor;
         auto setParam = [&] (const char* id, float value)
