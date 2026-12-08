@@ -1634,6 +1634,10 @@ void testConcurrentParameterAndKeyboardAccess()
 
 int main()
 {
+    // APVTS parameter notifications post async updates; give them a message manager
+    // even though these tests never enter a GUI event loop.
+    juce::ScopedJuceInitialiser_GUI juceInitialiser;
+
     printf ("=== CresizerSynth DSP Tests ===\n\n");
 
     testSineWaveValue ();
