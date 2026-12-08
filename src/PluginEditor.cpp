@@ -167,6 +167,18 @@ void CresizerAudioProcessorEditor::buildControls (juce::AudioProcessorValueTreeS
         filterEnabledAttachment_.reset (new juce::ButtonParameterAttachment (*enabledParam, filterEnabledButton_));
         filterEnabledAttachment_->sendInitialUpdate ();
     }
+
+    // Keep QWERTY focus on the keyboard while the user drags sliders or opens
+    // combo boxes; otherwise the first mouse click silently stops note input.
+    juce::Component* const controls[] =
+    {
+        &attackSlider_, &decaySlider_, &sustainSlider_, &releaseSlider_, &gainSlider_,
+        &waveformCombo_, &filterCutoffSlider_, &filterResonanceSlider_, &filterTypeCombo_,
+        &filterEnabledButton_
+    };
+
+    for (auto* control : controls)
+        control->setMouseClickGrabsKeyboardFocus (false);
 }
 
 void CresizerAudioProcessorEditor::paint (juce::Graphics& g)
