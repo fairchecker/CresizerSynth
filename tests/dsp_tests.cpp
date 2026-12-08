@@ -1616,11 +1616,57 @@ void testFullStateRoundTrip()
 }
 
 // ============================================================
-// Test 42: Concurrent host automation + GUI keyboard + audio thread.
+// Test 42: Gain smoothing reaches exact mute after 20 ms.
+// ============================================================
+void testGainSmoothingMute()
+{
+    printf ("Test 42: Gain smoothing reaches mute ...\n");
+
+    CresizerAudioProcessor processor;
+    auto* gain = processor.getAPVTS().getParameter (ParamID::gain);
+    assert (gain != nullptr);
+    gain->setValueNotifyingHost (gain->convertTo0to1 (0.0f));
+
+    processor.prepareToPlay (48000.0, 256);
+
+    juce::AudioBuffer<float> buffer (2, 256);
+    juce::MidiBuffer noteOn;
+    noteOn.addEvent (juce::MidiMessage::noteOn (1, 60, 1.0f), 0);
+    processor.processBlock (buffer, noteOn);
+
+    for (int block = 0; block < 8; ++block)
+    {
+        juce::MidiBuffer empty;
+        buffer.clear();
+        processor.processBlock (buffer, empty);
+    }
+
+    const float held = buffer.getMagnitude (0, 0, 256);
+    assert (held > 0.01f);
+
+    gain->setValueNotifyingHost (gain->convertTo0to1 (-120.0f));
+
+    float magnitude = held;
+    for (int block = 0; block < 8; ++block)
+    {
+        juce::MidiBuffer empty;
+        buffer.clear();
+        processor.processBlock (buffer, empty);
+        magnitude = buffer.getMagnitude (0, 0, 256);
+    }
+
+    printf ("  held = %f, muted = %f\n", held, magnitude);
+    assert (magnitude < 1.0e-5f);
+
+    printf ("  PASS: Gain smoothing reaches mute\n");
+}
+
+// ============================================================
+// Test 43: Concurrent host automation + GUI keyboard + audio thread.
 // ============================================================
 void testConcurrentParameterAndKeyboardAccess()
 {
-    printf ("Test 42: Concurrent parameter and keyboard access ...\n");
+    printf ("Test 43: Concurrent parameter and keyboard access ...\n");
 
     CresizerAudioProcessor processor;
     processor.prepareToPlay (48000.0, 256);
@@ -1758,6 +1804,7 @@ int main()
     testBlockSizeIndependence ();
     testPrepareToPlayChanges ();
     testFullStateRoundTrip ();
+    testGainSmoothingMute ();
     testConcurrentParameterAndKeyboardAccess ();
 
     printf ("\n=== All tests completed ===\n");
