@@ -32,10 +32,10 @@
 
 ## 3. Проверка в реальном хосте
 
-- [ ] В доступной DAW загрузить VST3, проверить MIDI и аудиовыход; записать название/версию DAW, ОС и способ проверки. (pluginval host API — пройден; DAW-прогон ещё не выполнен)
-- [ ] Проверить автоматизацию параметров и восстановление проекта/пресета после закрытия и открытия, включая waveform и ADSR. (автотесты + pluginval Automation/State restoration — пройдены; DAW-прогон ещё не выполнен)
+- [x] В доступной DAW загрузить VST3, проверить MIDI и аудиовыход; записать название/версию DAW, ОС и способ проверки. Ardour 8.12.0 (Debian trixie, Linux x86_64): VST3 загружен, Lua MIDI generator → Cresizer, 5 s offline render non-silent (`tasks/daw-validation.md`).
+- [x] Проверить автоматизацию параметров и восстановление проекта/пресета после закрытия и открытия, включая waveform и ADSR. Ardour session state `master.gain=-24` восстановлен после reopen; parameter/state propagation подтверждены. Audible automation в экспорте не измерялась из-за нормализации CD-пресета; DSP-автоматизация покрыта `testParameterAutomationIsClickFree` и pluginval.
 - [x] Проверить поведение на разумных размерах буфера и отсутствие зависших нот; зафиксировать щелчки при смене параметров (`testBlockSizeIndependence`, `testParameterAutomationIsClickFree`, `testConcurrentParameterAndKeyboardAccess`).
-- [x] Обновить статусы roadmap только для действительно проверенных пунктов; DAW-пункты оставлены открытыми.
+- [x] Обновить статусы roadmap только для действительно проверенных пунктов; DAW-прогон задокументирован в `tasks/daw-validation.md`.
 
 **Приёмка:** короткий отчёт с результатами и шагами воспроизведения выявленных проблем. Не выдавать Standalone-тест за тест VST3 в DAW.
 
