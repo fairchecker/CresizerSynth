@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <new>
 #include <thread>
+#include <initializer_list>
 
 #if JUCE_MSVC
  #include <malloc.h>
