@@ -1923,45 +1923,48 @@ void testWaveformSwitchIsClickFree()
 {
     printf ("Test 45: Waveform switch crossfade ...\n");
 
-    CresizerAudioProcessor processor;
-    auto setParam = [&] (const char* id, float value)
+    constexpr int blockSize = 5000;
+
+    auto boundaryFor = [] (int targetWaveform)
     {
-        auto* parameter = processor.getAPVTS().getParameter (id);
-        assert (parameter != nullptr);
-        parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+        CresizerAudioProcessor processor;
+        auto setParam = [&] (const char* id, float value)
+        {
+            auto* parameter = processor.getAPVTS().getParameter (id);
+            assert (parameter != nullptr);
+            parameter->setValueNotifyingHost (parameter->convertTo0to1 (value));
+        };
+
+        setParam (ParamID::attack, 0.001f);
+        setParam (ParamID::decay, 0.01f);
+        setParam (ParamID::sustain, 1.0f);
+        setParam (ParamID::release, 0.2f);
+        setParam (ParamID::gain, 0.0f);
+        setParam (ParamID::waveform, 0.0f);
+        setParam (ParamID::filterEnabled, 0.0f);
+
+        processor.prepareToPlay (48000.0, blockSize);
+
+        juce::AudioBuffer<float> before (2, blockSize);
+        juce::MidiBuffer noteOn;
+        noteOn.addEvent (juce::MidiMessage::noteOn (1, 69, 1.0f), 0);
+        processor.processBlock (before, noteOn);
+
+        setParam (ParamID::waveform, static_cast<float> (targetWaveform));
+
+        juce::AudioBuffer<float> after (2, blockSize);
+        juce::MidiBuffer empty;
+        processor.processBlock (after, empty);
+
+        return std::abs (after.getSample (0, 0) - before.getSample (0, blockSize - 1));
     };
 
-    setParam (ParamID::attack, 0.001f);
-    setParam (ParamID::decay, 0.01f);
-    setParam (ParamID::sustain, 1.0f);
-    setParam (ParamID::release, 0.2f);
-    setParam (ParamID::gain, 0.0f);
-    setParam (ParamID::waveform, 0.0f);
-    setParam (ParamID::filterEnabled, 0.0f);
-
-    constexpr int blockSize = 5000;
-    processor.prepareToPlay (48000.0, blockSize);
-
-    juce::AudioBuffer<float> before (2, blockSize);
-    juce::MidiBuffer noteOn;
-    noteOn.addEvent (juce::MidiMessage::noteOn (1, 69, 1.0f), 0);
-    processor.processBlock (before, noteOn);
-
-    setParam (ParamID::waveform, 1.0f);   // sine -> saw at a non-zero phase
-
-    juce::AudioBuffer<float> after (2, blockSize);
-    juce::MidiBuffer empty;
-    processor.processBlock (after, empty);
-
-    const float boundary = std::abs (after.getSample (0, 0) - before.getSample (0, blockSize - 1));
-
-    float steady = 0.0f;
-    for (int sample = 1000; sample < blockSize; ++sample)
-        steady = std::max (steady, std::abs (before.getSample (0, sample)
-                                             - before.getSample (0, sample - 1)));
-
-    printf ("  boundary delta = %f, steady delta = %f\n", boundary, steady);
-    assert (boundary < 0.05f);
+    for (const int target : { 1, 2, 3 })   // saw, square, triangle
+    {
+        const float boundary = boundaryFor (target);
+        printf ("  waveform %d boundary delta = %f\n", target, boundary);
+        assert (boundary < 0.05f);
+    }
 
     printf ("  PASS: Waveform switch crossfade\n");
 }
