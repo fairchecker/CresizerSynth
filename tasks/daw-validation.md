@@ -51,9 +51,9 @@ The VST3 is present in the saved session as:
   (range −120…0 dB), confirming the saved plugin state is restored.
 * **Parameter automation:** `ARDOUR.LuaAPI.set_processor_param(proc, 5, 0.8)`
   changes the host-visible parameter and the saved state to −24 dB. The
-  accompanying gain render is not used as a level measurement because Ardour's
-  CD export preset normalizes/clips the file (all renders peak near 0.95 and
-  −1.0). Audible gain automation is covered by
+  accompanying gain render is not used as a level measurement because the CD
+  export preset post-processes the file (all renders peak near 0.95 and −1.0);
+  absolute levels are not reliable. Audible gain automation is covered by
   `testParameterAutomationIsClickFree`, `testGainSmoothingMute` and pluginval
   Automation/Editor Automation.
 
