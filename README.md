@@ -548,13 +548,14 @@ Host
 
 Проверки фаз 0–4:
 
-* `ctest` — 43 теста, Release; отдельный Debug-прогон и ThreadSanitizer — 0 предупреждений.
-* pluginval v1.0.4, strictness 10, VST3: `SUCCESS` (state, automation, editor, parameter thread safety).
-* GitHub Actions: Ubuntu / macOS / Windows — сборка, тесты и pluginval-проверка VST3 на Linux.
+* `ctest` — 43 test functions in one executable, Release; ThreadSanitizer CI job — 0 warnings.
+* pluginval v1.0.4, strictness 10, VST3 (Linux): `SUCCESS` (state, automation, editor, parameter thread safety).
+* GitHub Actions: Ubuntu / macOS / Windows — сборка, тесты, артефакты VST3/Standalone и pluginval-проверка VST3 на Linux.
 
 Воспроизведение:
 
 ```bash
+git submodule update --init --recursive
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build --parallel
 ctest --test-dir build -C Release --output-on-failure
@@ -563,8 +564,19 @@ ctest --test-dir build -C Release --output-on-failure
 Host-валидация (Linux, Xvfb):
 
 ```bash
-pluginval --validate build/Cresizer_artefacts/Release/VST3/Cresizer.vst3 \
+xvfb-run -a pluginval --validate build/Cresizer_artefacts/Release/VST3/Cresizer.vst3 \
   --strictness-level 10
+```
+
+ThreadSanitizer:
+
+```bash
+cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON \
+  -DCMAKE_C_FLAGS="-fsanitize=thread -g -O1" \
+  -DCMAKE_CXX_FLAGS="-fsanitize=thread -g -O1" \
+  -DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread"
+cmake --build build-tsan --target CresizerTests --parallel
+TSAN_OPTIONS="halt_on_error=1" ./build-tsan/CresizerTests
 ```
 
 ---

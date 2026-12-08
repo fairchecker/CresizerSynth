@@ -21,7 +21,8 @@
 | **build** | same | `cmake --build build -j` |
 | **test** | same | `ctest --test-dir build -C Release --output-on-failure` |
 | **host validation** | ubuntu-latest | pluginval v1.0.4, strictness 10, VST3 under Xvfb |
-| **package** | same | Collect `build/Cresizer_artefacts/Release/VST3/`, `Standalone/` |
+| **race check** | ubuntu-latest | Debug ThreadSanitizer build of `CresizerTests`, `halt_on_error=1` |
+| **package** | same | Upload `build/Cresizer_artefacts/Release/VST3/` and `Standalone/` as per-OS artifacts |
 | **release** | ubuntu-latest (manual dispatch) | `gh release create` with artefacts |
 
 ---
@@ -103,3 +104,5 @@ Added to `README.md`:
 5. ~~Verify on all three OSes.~~ **Done** (CI run 44682911808: Ubuntu, macOS, Windows all green).
 6. ~~Add badges to README.~~ **Done** (CI badge).
 7. ~~Add host-level validation.~~ **Done** (pluginval v1.0.4, strictness 10, Linux job under Xvfb).
+8. ~~Add per-OS VST3/Standalone artifacts.~~ **Done** (`actions/upload-artifact`).
+9. ~~Add a ThreadSanitizer gate.~~ **Done** (separate Ubuntu job, `halt_on_error=1`).
