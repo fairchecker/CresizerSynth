@@ -59,6 +59,10 @@ void CresizerAudioProcessorEditor::timerCallback()
 
     auto* focused = juce::Component::getCurrentlyFocusedComponent();
 
+    // Do not steal focus from an editable slider value.
+    if (dynamic_cast<juce::TextEditor*> (focused) != nullptr)
+        return;
+
     if (focused != nullptr && focused != this && ! isParentOf (focused))
         return;
 
