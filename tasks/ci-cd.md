@@ -1,6 +1,6 @@
 # CI/CD Pipeline Design
 
-**Status:** Implemented. `.github/workflows/ci.yml` builds and tests on Ubuntu, macOS and Windows; the Linux job also runs pluginval against the VST3. `.github/workflows/release.yml` is available for manual releases. Local CTest suite passes.
+**Status:** Implemented and verified on run 48176308304. `.github/workflows/ci.yml` builds and tests on Ubuntu, macOS and Windows, uploads VST3/Standalone artifacts, runs pluginval on Linux and runs a ThreadSanitizer job. `.github/workflows/release.yml` is available for manual releases.
 
 ---
 
@@ -101,7 +101,7 @@ Added to `README.md`:
 2. ~~Write first test cases~~ **Done** (`tests/dsp_tests.cpp`: DSP, parameters and state round-trip).
 3. ~~Create `.github/workflows/ci.yml` with matrix above.~~ **Done**.
 4. ~~Add `release.yml` for manual dispatch.~~ **Done**.
-5. ~~Verify on all three OSes.~~ **Done** (CI run 44682911808: Ubuntu, macOS, Windows all green).
+5. ~~Verify on all three OSes.~~ **Done** (CI run 48176308304: Ubuntu, macOS, Windows, ThreadSanitizer and Linux pluginval all green).
 6. ~~Add badges to README.~~ **Done** (CI badge).
 7. ~~Add host-level validation.~~ **Done** (pluginval v1.0.4, strictness 10, Linux job under Xvfb).
 8. ~~Add per-OS VST3/Standalone artifacts.~~ **Done** (`actions/upload-artifact`).

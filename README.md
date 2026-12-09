@@ -271,7 +271,7 @@ CresizerSynth/
 * [x] Подключить JUCE
 * [x] Настроить CMake
 * [x] Зафиксировать используемую версию JUCE
-* [x] Проверить сборку на всех рабочих окружениях (CI-матрица Ubuntu / macOS / Windows)
+* [x] Проверить сборку на всех рабочих окружениях (CI-матрица Ubuntu / macOS / Windows; run 48176308304 — все job'ы зелёные)
 * [x] Определить базовую архитектуру
 * [x] Определить правила взаимодействия между слоями
 
@@ -551,7 +551,7 @@ Host
 * `ctest` — 48 test functions in one executable, Release; ThreadSanitizer CI job — 0 warnings.
 * Ardour 8.12.0 (Linux): VST3 загружен, MIDI-driven 5 s render, состояние `master.gain=-24` восстановлено после reopen (`tasks/daw-validation.md`).
 * pluginval v1.0.4, strictness 10, VST3 (Linux): `SUCCESS` (state, automation, editor, parameter thread safety).
-* GitHub Actions: Ubuntu / macOS / Windows — сборка, тесты, артефакты VST3/Standalone и pluginval-проверка VST3 на Linux.
+* GitHub Actions run 48176308304: Ubuntu / macOS / Windows — build + tests + artifacts; Linux pluginval; ThreadSanitizer job — все зелёные.
 
 Воспроизведение:
 
