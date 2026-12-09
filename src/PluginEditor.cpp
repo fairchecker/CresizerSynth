@@ -21,7 +21,7 @@ CresizerAudioProcessorEditor::CresizerAudioProcessorEditor (CresizerAudioProcess
 CresizerAudioProcessorEditor::~CresizerAudioProcessorEditor()
 {
     // Editor can close while keys are held; release them for the audio thread.
-    processor_.getKeyboardState().allNotesOff (0);
+    processor_.releaseGuiNotes();
 }
 
 void CresizerAudioProcessorEditor::parentHierarchyChanged()

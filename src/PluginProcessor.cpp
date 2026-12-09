@@ -10,6 +10,9 @@ CresizerAudioProcessor::CresizerAudioProcessor()
       apvts (*this, nullptr, "PARAMETERS", createParameterLayout()),
       bridge (apvts)
 {
+    for (auto& channels : hostNotes_)
+        channels.store (0, std::memory_order_relaxed);
+
     synthesiser_.setNumVoices (8);
     keyboardState_.addListener (this);
 }
@@ -46,6 +49,53 @@ void CresizerAudioProcessor::releaseResources()
 {
     keyboardState_.allNotesOff (0);
     synthesiser_.stopAllNotes();
+
+    for (auto& channels : hostNotes_)
+        channels.store (0, std::memory_order_relaxed);
+}
+
+void CresizerAudioProcessor::releaseGuiNotes()
+{
+    // noteOff() locks the keyboard state and ignores notes that are not held,
+    // so no unlocked isNoteOn() probe is needed here.
+    for (int note = 0; note < 128; ++note)
+    {
+        const auto hostChannels = hostNotes_[static_cast<size_t> (note)].load (std::memory_order_relaxed);
+
+        for (int channel = 1; channel <= 16; ++channel)
+            if ((hostChannels & (1u << (channel - 1))) == 0)
+                keyboardState_.noteOff (channel, note, 0.0f);
+    }
+}
+
+void CresizerAudioProcessor::trackHostNotes (const juce::MidiBuffer& midiMessages) noexcept
+{
+    for (const auto metadata : midiMessages)
+    {
+        // Channel voice messages are short, so getMessage() does not allocate.
+        if (metadata.numBytes > 3)
+            continue;
+
+        const auto message = metadata.getMessage();
+
+        if (message.isNoteOnOrOff())
+        {
+            auto& channels = hostNotes_[static_cast<size_t> (message.getNoteNumber())];
+            const auto bit = static_cast<uint16_t> (1u << (message.getChannel() - 1));
+
+            if (message.isNoteOn())
+                channels.fetch_or (bit, std::memory_order_relaxed);
+            else
+                channels.fetch_and (static_cast<uint16_t> (~bit), std::memory_order_relaxed);
+        }
+        else if (message.isAllNotesOff() || message.isAllSoundOff())
+        {
+            const auto bit = static_cast<uint16_t> (1u << (message.getChannel() - 1));
+
+            for (auto& channels : hostNotes_)
+                channels.fetch_and (static_cast<uint16_t> (~bit), std::memory_order_relaxed);
+        }
+    }
 }
 
 void CresizerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages)
@@ -58,6 +108,7 @@ void CresizerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
 
     // Merge on-screen / QWERTY note events with MIDI arriving from the host.
     // mergedMidi_ keeps its capacity, so injecting GUI notes stays allocation-free.
+    trackHostNotes (midiMessages);
     mergedMidi_.clear();
     mergedMidi_.addEvents (midiMessages, 0, -1, 0);
 

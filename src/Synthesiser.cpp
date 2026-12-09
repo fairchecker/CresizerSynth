@@ -61,7 +61,12 @@ void CresizerSynthesiser::startNote (int midiNoteNumber, float velocity)
     // Same pitch: re-attack without cutting the running waveform.
     if (auto* existing = findVoiceForNote (midiNoteNumber))
     {
-        existing->retriggerNote (midiNoteNumber, velocity);
+        // Still queued behind a steal fade: only refresh the queued velocity.
+        if (existing->getCurrentNote() != midiNoteNumber)
+            existing->stealNote (midiNoteNumber, velocity);
+        else
+            existing->retriggerNote (midiNoteNumber, velocity);
+
         existing->setStartOrder (++noteCounter);
         return;
     }
@@ -81,19 +86,7 @@ void CresizerSynthesiser::startNote (int midiNoteNumber, float velocity)
 void CresizerSynthesiser::stopNote (int midiNoteNumber, bool allowTailOff)
 {
     if (auto* voice = findVoiceForNote (midiNoteNumber))
-    {
         voice->stopNote (0.0f, allowTailOff);
-        return;
-    }
-
-    // A note shorter than the steal fade lives only in pendingNote; its
-    // note-off must cancel that queued note instead of being dropped.
-    for (auto& voice : voices)
-        if (voice.getPendingNote() == midiNoteNumber)
-        {
-            voice.cancelPendingNote();
-            return;
-        }
 }
 
 void CresizerSynthesiser::stopAllNotes (bool allowTailOff)
@@ -115,15 +108,20 @@ Voice* CresizerSynthesiser::findFreeVoice()
     if (voices.empty())
         return nullptr;
 
-    // Voice stealing: reuse the oldest voice. startNote() resets its state, so
-    // the stolen note's later note-off simply won't match it any more.
-    return findOldestVoice();
+    // Voice stealing: prefer the oldest released voice over any held note.
+    Voice* released = nullptr;
+
+    for (auto& voice : voices)
+        if (voice.isReleasing() && (released == nullptr || voice.getStartOrder() < released->getStartOrder()))
+            released = &voice;
+
+    return released != nullptr ? released : findOldestVoice();
 }
 
 Voice* CresizerSynthesiser::findVoiceForNote (int midiNoteNumber)
 {
     for (auto& voice : voices)
-        if (voice.isVoiceActive() && voice.getCurrentNote() == midiNoteNumber)
+        if (voice.isVoiceActive() && voice.getAssignedNote() == midiNoteNumber)
             return &voice;
 
     return nullptr;

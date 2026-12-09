@@ -6,6 +6,7 @@ namespace
     // the output soft ceiling. Research: fixed trim beats dynamic 1/sqrt(N).
     constexpr float kVoiceHeadroom = 0.35355339f;
     constexpr float kStealFadeSeconds = 0.002f;   // 2 ms declick ramp
+    constexpr double kVelocityRampSeconds = 0.005;
 }
 
 void Voice::prepare (double newSampleRate)
@@ -15,6 +16,7 @@ void Voice::prepare (double newSampleRate)
     oscillator.prepare (sampleRate);
     envelope.prepare (sampleRate);
     filter.prepare (sampleRate);
+    velocityGain_.reset (sampleRate, kVelocityRampSeconds);
     reset();
 }
 
@@ -27,7 +29,8 @@ void Voice::startNote (int midiNoteNumber, float newVelocity)
     fadeStep = 0.0f;
 
     currentNote = midiNoteNumber;
-    velocity = newVelocity;
+    velocityGain_.setCurrentAndTargetValue (newVelocity);
+    releasing_ = false;
 
     oscillator.setFrequency (juce::MidiMessage::getMidiNoteInHertz (midiNoteNumber));
     oscillator.reset();
@@ -53,7 +56,8 @@ void Voice::retriggerNote (int midiNoteNumber, float newVelocity)
     fadeStep = 0.0f;
 
     currentNote = midiNoteNumber;
-    velocity = newVelocity;
+    velocityGain_.setTargetValue (newVelocity);
+    releasing_ = false;
 
     oscillator.setFrequency (juce::MidiMessage::getMidiNoteInHertz (midiNoteNumber));
     // juce::ADSR::noteOn() re-enters attack from the current level: no jump.
@@ -70,6 +74,7 @@ void Voice::stealNote (int midiNoteNumber, float newVelocity)
 
     pendingNote = midiNoteNumber;
     pendingVelocity = newVelocity;
+    releasing_ = false;
 
     if (fadeSamplesRemaining == 0)
     {
@@ -87,14 +92,23 @@ void Voice::cancelPendingNote() noexcept
 
 void Voice::stopNote (float, bool allowTailOff)
 {
-    if (allowTailOff)
+    releasing_ = true;
+
+    if (! allowTailOff)
     {
-        envelope.noteOff();
+        cancelPendingNote();
+        envelope.reset();
+        currentNote = -1;
+    }
+    else if (pendingNote >= 0)
+    {
+        // The queued note was released before it could start: drop it and let
+        // the steal fade finish, which frees the voice.
+        cancelPendingNote();
     }
     else
     {
-        envelope.reset();
-        currentNote = -1;
+        envelope.noteOff();
     }
 }
 
@@ -105,7 +119,8 @@ void Voice::reset()
     filter.reset();
 
     currentNote = -1;
-    velocity = 0.0f;
+    velocityGain_.setCurrentAndTargetValue (0.0f);
+    releasing_ = false;
 
     previousWaveformType_ = currentWaveformType_;
     hasPendingWaveform_ = false;
@@ -211,7 +226,7 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& buffer, int startSample, 
         oscillator.advancePhase();
 
         const auto filtered = filter.processSample (oscSample);
-        auto value = filtered * env * velocity * kVoiceHeadroom;
+        auto value = filtered * env * velocityGain_.getNextValue() * kVoiceHeadroom;
 
         if (fadeSamplesRemaining > 0)
         {
@@ -221,21 +236,14 @@ void Voice::renderNextBlock (juce::AudioBuffer<float>& buffer, int startSample, 
 
             if (fadeSamplesRemaining == 0)
             {
-                if (pendingNote >= 0)
-                {
-                    const int note = pendingNote;
-                    const float pendingVel = pendingVelocity;
-                    reset();
+                const int note = pendingNote;
+                const float pendingVel = pendingVelocity;
+                // A cancelled steal has no note: reset() just frees the voice,
+                // so the faded note cannot come back.
+                reset();
+
+                if (note >= 0)
                     startNote (note, pendingVel);
-                }
-                else
-                {
-                    // The steal was cancelled (all-notes-off / short note):
-                    // finish into silence instead of jumping back to unity.
-                    envelope.reset();
-                    currentNote = -1;
-                    fadeGain = 0.0f;
-                }
             }
         }
 

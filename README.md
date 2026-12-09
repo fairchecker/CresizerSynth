@@ -375,7 +375,7 @@ MIDI / parameters
 * [x] MIDI → synthesizer (`testHostMidiRouting`: sample offsets, note-off/all-sound-off; QWERTY в `testKeyboardStateThroughProcessor`)
 * [x] QWERTY-клавиатура в редакторе (`MidiKeyboardComponent`, база C4)
 * [x] Audio → host (`testAudioOutputContract`: очистка буфера, mono/stereo, нулевые блоки, потолок 0.95)
-* [x] Проверка automation (`testParameterAutomationIsClickFree`: gain/filter/ADSR без скачков; ADSR-изменения применяются между нотами в `testEnvelopeParameterDeferral`; pluginval Automation + Editor Automation)
+* [x] Проверка automation (`testParameterAutomationIsClickFree`: gain/filter/ADSR без скачков; sustain сглаживается на звучащей ноте в `testEnvelopeSustainAutomation`, хвост release не обрезается; pluginval Automation + Editor Automation)
 * [x] Проверка state save/load в хосте (`testFullStateRoundTrip`: все 10 параметров, повреждённые данные; pluginval Plugin state restoration; Ardour session `master.gain=-24` восстановлен после reopen)
 * [x] Устранение race conditions и проблем синхронизации (аудит владения потоками, `testConcurrentParameterAndKeyboardAccess`; ThreadSanitizer — 0 предупреждений; pluginval Parameter thread safety / Background thread state; keyboard-state lock пропускается на тихих блоках)
 * [x] Проверка поведения в реальном host (Ardour 8.12.0, Linux: VST3 загружен, MIDI→audio render 5 s, state save/reopen; см. `tasks/daw-validation.md`; pluginval v1.0.4 strictness 10, включая Editor и Editor Automation)
@@ -548,7 +548,7 @@ Host
 
 Проверки фаз 0–4:
 
-* `ctest` — 48 test functions in one executable, Release; ThreadSanitizer CI job — 0 warnings.
+* `ctest` — 48 test functions in one executable plus 9 per-case regression tests, Release; ThreadSanitizer CI job — 0 warnings.
 * Ardour 8.12.0 (Linux): VST3 загружен, MIDI-driven 5 s render, состояние `master.gain=-24` восстановлено после reopen (`tasks/daw-validation.md`).
 * pluginval v1.0.4, strictness 10, VST3 (Linux): `SUCCESS` (state, automation, editor, parameter thread safety).
 * GitHub Actions run 48176308304: Ubuntu / macOS / Windows — build + tests + artifacts; Linux pluginval; ThreadSanitizer job — все зелёные.

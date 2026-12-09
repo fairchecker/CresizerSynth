@@ -30,30 +30,32 @@ public:
         }
     };
 
-    Envelope() { adsr.setParameters ({ parameters.attack, parameters.decay, parameters.sustain, parameters.release }); }
+    Envelope() { apply (parameters.sustain); }
 
     /** Called once before rendering; sets the rate used by juce::ADSR. */
     void prepare (double sampleRate);
 
-    /** Apply on the audio thread, or while rendering is stopped. */
+    /** Apply on the audio thread, or while rendering is stopped.
+
+        Sustain changes are ramped on a sounding envelope. Changes made during
+        the release stage take effect from the next note, so they cannot cut or
+        reshape a running tail.
+    */
     void setParameters (const Parameters& newParameters);
 
-    void noteOn()  { applyParameters(); adsr.noteOn(); }
-    void noteOff() { applyParameters(); adsr.noteOff(); }
-    void reset()   { adsr.reset(); }
+    void noteOn();
+    void noteOff();
+    void reset();
 
     bool  isActive() const  { return adsr.isActive(); }
-    float getNextSample()   { return adsr.getNextSample(); }
+    float getNextSample();
 
 private:
-    // juce::ADSR requires stable parameters during a note. While a voice is
-    // active, store the latest values and apply them at the next note-on/off.
-    void applyParameters()
-    {
-        adsr.setParameters ({ parameters.attack, parameters.decay,
-                              parameters.sustain, parameters.release });
-    }
+    void apply (float sustainLevel);
+    void applyNow();
 
     juce::ADSR adsr;
     Parameters parameters;
+    juce::SmoothedValue<float> sustain_ { 0.80f };
+    bool releasing_ = false;
 };

@@ -35,6 +35,10 @@ public:
     }
     int  getCurrentNote() const noexcept { return currentNote; }
     int  getPendingNote() const noexcept { return pendingNote; }
+    /** The note this voice answers to: a queued steal replaces the fading one. */
+    int  getAssignedNote() const noexcept { return pendingNote >= 0 ? pendingNote : currentNote; }
+    /** True once the note was let go; such voices are stolen before held ones. */
+    bool isReleasing() const noexcept { return releasing_; }
 
     void setStartOrder (uint64_t order) noexcept { startOrder_ = order; }
     uint64_t getStartOrder() const noexcept { return startOrder_; }
@@ -56,7 +60,8 @@ private:
     Filter filter;
     double sampleRate = 44100.0;
     int currentNote = -1;
-    float velocity = 0.0f;
+    juce::SmoothedValue<float> velocityGain_;   // ramps velocity changes on retrigger
+    bool releasing_ = false;
     WaveformType currentWaveformType_ = WaveformType::sine;
     uint64_t startOrder_ = 0;
 

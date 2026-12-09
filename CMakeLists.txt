@@ -13,6 +13,10 @@ add_subdirectory(JUCE)
 juce_add_plugin(Cresizer
     VERSION 0.1.0
     COMPANY_NAME "Cresizer"
+    # Fixed IDs: without them JUCE picks a random plugin code on configure,
+    # and hosts cannot find the plugin in saved projects. Never change these.
+    PLUGIN_MANUFACTURER_CODE Crsz
+    PLUGIN_CODE Crs1
     IS_SYNTH TRUE
     NEEDS_MIDI_INPUT TRUE
     NEEDS_MIDI_OUTPUT FALSE
@@ -67,4 +71,17 @@ if(BUILD_TESTING)
         target_compile_options(CresizerTests PRIVATE /bigobj)
     endif()
     add_test(NAME CresizerTests COMMAND CresizerTests)
+
+    add_executable(CresizerRegressionTests tests/regression_tests.cpp)
+    target_include_directories(CresizerRegressionTests PRIVATE
+        ${CMAKE_BINARY_DIR}/Cresizer_artefacts/JuceLibraryCode
+    )
+    target_link_libraries(CresizerRegressionTests PRIVATE Cresizer juce::juce_audio_utils)
+    if(MSVC)
+        target_compile_options(CresizerRegressionTests PRIVATE /bigobj)
+    endif()
+    foreach(case IN ITEMS stuck-note cancelled-steal steal-released host-notes release-automation
+                          retrigger-velocity sustain-automation retrigger-during-release triangle-return)
+        add_test(NAME regression.${case} COMMAND CresizerRegressionTests ${case})
+    endforeach()
 endif()

@@ -1878,11 +1878,11 @@ void testConcurrentParameterAndKeyboardAccess()
 }
 
 // ============================================================
-// Test 44: ADSR parameter changes are deferred until between notes.
+// Test 44: Sustain changes ramp on a sounding envelope; release tails are not reshaped.
 // ============================================================
-void testEnvelopeParameterDeferral()
+void testEnvelopeSustainAutomation()
 {
-    printf ("Test 44: Envelope parameter deferral ...\n");
+    printf ("Test 44: Envelope sustain automation ...\n");
 
     constexpr double sampleRate = 48000.0;
     Envelope envelope;
@@ -1897,7 +1897,7 @@ void testEnvelopeParameterDeferral()
     // Changing sustain while the note is sounding must not jump the level.
     envelope.setParameters ({ 0.001f, 0.001f, 0.0f, 0.001f });
     const float held = envelope.getNextSample();
-    printf ("  level after deferred sustain change = %f\n", held);
+    printf ("  level after sustain change = %f\n", held);
     assert (held > 0.9f);
 
     // noteOff() applies the latest release; the note then ends.
@@ -1914,7 +1914,7 @@ void testEnvelopeParameterDeferral()
         level = envelope.getNextSample();
     assert (level < 0.01f);
 
-    printf ("  PASS: Envelope parameter deferral\n");
+    printf ("  PASS: Envelope sustain automation\n");
 }
 
 // ============================================================
@@ -2118,7 +2118,7 @@ int main()
     testFullStateRoundTrip ();
     testGainSmoothingMute ();
     testConcurrentParameterAndKeyboardAccess ();
-    testEnvelopeParameterDeferral ();
+    testEnvelopeSustainAutomation ();
     testWaveformSwitchIsClickFree ();
     testPendingNoteOffCancelsSteal ();
     testAllNotesOffDuringStealFade ();

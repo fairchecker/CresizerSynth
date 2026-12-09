@@ -61,7 +61,7 @@ if(BUILD_TESTING)
 endif()
 ```
 
-Current suite: `tests/dsp_tests.cpp` (DSP layer: oscillator/waveforms, envelope, gain/mute, peak limiting, synthesiser propagation, voice lifecycle).
+Current suite: `tests/dsp_tests.cpp` (DSP layer: oscillator/waveforms, envelope, gain/mute, peak limiting, synthesiser propagation, voice lifecycle) plus `tests/regression_tests.cpp`, which runs one named case per CTest target (`stuck-note`, `cancelled-steal`, `steal-released`, `host-notes`, `release-automation`, `retrigger-velocity`, `sustain-automation`, `retrigger-during-release`, `triangle-return`).
 
 Tests must:
 - Run without GUI / JUCE message thread. (CresizerTests is a plain `add_executable`, no JUCEApplication — satisfied)

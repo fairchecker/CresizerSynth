@@ -1,6 +1,7 @@
 #pragma once
 
 #include <JuceHeader.h>
+#include <array>
 #include <atomic>
 
 #include "Synthesiser.hpp"
@@ -40,7 +41,15 @@ public:
     /** Owned here so on-screen / QWERTY notes survive editor close. */
     juce::MidiKeyboardState& getKeyboardState() noexcept { return keyboardState_; }
 
+    /** Releases on-screen / QWERTY notes, leaving notes held by the host alone. */
+    void releaseGuiNotes();
+
 private:
+    void trackHostNotes (const juce::MidiBuffer& midiMessages) noexcept;
+
+    // Per note, one bit per MIDI channel: set while the host holds that note.
+    std::array<std::atomic<uint16_t>, 128> hostNotes_;
+
     void handleNoteOn (juce::MidiKeyboardState* source, int midiChannel,
                        int midiNoteNumber, float velocity) override;
     void handleNoteOff (juce::MidiKeyboardState* source, int midiChannel,
