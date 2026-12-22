@@ -12,4 +12,12 @@ namespace ParamID
     inline constexpr auto filterResonance = "filter.resonance";
     inline constexpr auto filterType      = "filter.type";
     inline constexpr auto filterEnabled   = "filter.enabled";
+    inline constexpr auto filterMode = "filter.mode";
+    inline constexpr auto lfoRate = "lfo.rate";
+    inline constexpr auto lfoDepth = "lfo.depth";
+    inline constexpr auto distDrive = "dist.drive";
+    inline constexpr auto distMix = "dist.mix";
+    inline constexpr auto delayTime = "delay.time";
+    inline constexpr auto delayFeedback = "delay.feedback";
+    inline constexpr auto delayMix = "delay.mix";
 }

@@ -12,10 +12,10 @@ CresizerAudioProcessorEditor::CresizerAudioProcessorEditor (CresizerAudioProcess
     keyboardComponent_.setAvailableRange (48, 84);   // C3..C6
     keyboardComponent_.setLowestVisibleKey (48);
     keyboardComponent_.setKeyPressBaseOctave (4);    // QWERTY starts at C4
-    keyboardComponent_.setKeyWidth (24.0f);
+    keyboardComponent_.setKeyWidth (34.0f);
     addAndMakeVisible (keyboardComponent_);
 
-    setSize (460, 480);
+    setSize (780, 544);
 }
 
 CresizerAudioProcessorEditor::~CresizerAudioProcessorEditor()
@@ -50,7 +50,7 @@ void CresizerAudioProcessorEditor::timerCallback()
     }
 
     // A combo popup owns focus while it is open; stealing it back would close it.
-    if (waveformCombo_.isPopupActive() || filterTypeCombo_.isPopupActive())
+    if (waveformCombo_.isPopupActive() || filterTypeCombo_.isPopupActive() || filterModeCombo_.isPopupActive())
         return;
 
     if (auto* peer = getPeer())
@@ -109,6 +109,27 @@ void CresizerAudioProcessorEditor::buildControls (juce::AudioProcessorValueTreeS
     filterTypeCombo_.addItem ("Lowpass", 1);
     filterTypeCombo_.addItem ("Highpass", 2);
     addAndMakeVisible (filterTypeCombo_);
+
+    filterModeCombo_.addItemList ({ "Low / High", "Bandpass", "Notch" }, 1);
+    addAndMakeVisible (filterModeCombo_);
+    filterModeCombo_.onChange = [this] { filterTypeCombo_.setEnabled (filterModeCombo_.getSelectedId() == 1); };
+    filterModeAttachment_ = std::make_unique<juce::ComboBoxParameterAttachment> (
+        *apvts.getParameter (ParamID::filterMode), filterModeCombo_);
+    filterModeCombo_.onChange();
+
+    const char* ids[] = { ParamID::lfoRate, ParamID::lfoDepth, ParamID::distDrive, ParamID::distMix,
+                          ParamID::delayTime, ParamID::delayFeedback, ParamID::delayMix };
+    for (size_t i = 0; i < effectSliders_.size(); ++i)
+    {
+        auto& slider = effectSliders_[i];
+        auto& param = *apvts.getParameter (ids[i]);
+        slider.setName (param.getName (64));
+        slider.setSliderStyle (juce::Slider::LinearHorizontal);
+        slider.setTextBoxStyle (juce::Slider::TextBoxRight, false, 72, 20);
+        slider.setMouseClickGrabsKeyboardFocus (false);
+        addAndMakeVisible (slider);
+        effectAttachments_[i] = std::make_unique<juce::SliderParameterAttachment> (param, slider);
+    }
 
     filterEnabledButton_.setButtonText ("Enabled");
     addAndMakeVisible (filterEnabledButton_);
@@ -179,35 +200,56 @@ void CresizerAudioProcessorEditor::buildControls (juce::AudioProcessorValueTreeS
     {
         &attackSlider_, &decaySlider_, &sustainSlider_, &releaseSlider_, &gainSlider_,
         &waveformCombo_, &filterCutoffSlider_, &filterResonanceSlider_, &filterTypeCombo_,
-        &filterEnabledButton_
+        &filterEnabledButton_, &filterModeCombo_
     };
 
     for (auto* control : controls)
         control->setMouseClickGrabsKeyboardFocus (false);
 }
 
+namespace
+{
+    constexpr int rowHeight = 36;
+    constexpr int effectRows[] = { 1, 2, 5, 6, 9, 10, 11 };
+}
+
 void CresizerAudioProcessorEditor::paint (juce::Graphics& g)
 {
-    g.fillAll (juce::Colours::darkgrey);
+    g.fillAll (juce::Colour (0xff192027));
+    g.setColour (juce::Colour (0xff242e37));
+    for (int x : { 12, 396 })
+        g.fillRoundedRectangle (static_cast<float> (x), 12.0f, 372.0f, 444.0f, 8.0f);
+
+    auto title = [&g] (const char* text, int x, int row)
+    {
+        g.setColour (juce::Colour (0xff87ded0));
+        g.drawText (text, x, 18 + row * rowHeight, 340, 30, juce::Justification::centredLeft);
+    };
+    title ("OSCILLATOR  /  ADSR", 24, 0);
+    title ("TREMOLO", 408, 0);
+    title ("DISTORTION", 408, 4);
+    title ("DELAY", 408, 8);
+
     g.setColour (juce::Colours::white);
-    const char* labels[] = { "Waveform", "Attack", "Decay", "Sustain", "Release", "Master gain",
-                             "Filter cutoff", "Filter resonance", "Filter type", "Filter" };
-    for (int i = 0; i < 10; ++i)
-        g.drawText (labels[i], 12, 12 + i * 40, 100, 32, juce::Justification::centredLeft);
+    const char* labels[] = { "Waveform", "Attack", "Decay", "Sustain", "Release", "Master (dB)",
+                             "Filter", "Mode", "Low / High", "Cutoff", "Resonance" };
+    for (int i = 0; i < 11; ++i)
+        g.drawText (labels[i], 24, 18 + (i + 1) * rowHeight, 96, 30, juce::Justification::centredLeft);
+
+    const char* effects[] = { "Rate (Hz)", "Depth", "Drive (dB)", "Mix", "Time (ms)", "Feedback", "Mix" };
+    for (size_t i = 0; i < effectSliders_.size(); ++i)
+        g.drawText (effects[i], 408, 18 + effectRows[i] * rowHeight, 96, 30, juce::Justification::centredLeft);
 }
 
 void CresizerAudioProcessorEditor::resized()
 {
-    const int width = getWidth() - 124;
-    waveformCombo_.setBounds (112, 12, width, 32);
-    attackSlider_.setBounds (112, 52, width, 32);
-    decaySlider_.setBounds (112, 92, width, 32);
-    sustainSlider_.setBounds (112, 132, width, 32);
-    releaseSlider_.setBounds (112, 172, width, 32);
-    gainSlider_.setBounds (112, 212, width, 32);
-    filterCutoffSlider_.setBounds (112, 252, width, 32);
-    filterResonanceSlider_.setBounds (112, 292, width, 32);
-    filterTypeCombo_.setBounds (112, 332, width, 32);
-    filterEnabledButton_.setBounds (112, 372, 120, 32);
-    keyboardComponent_.setBounds (12, 412, getWidth() - 24, 56);
+    juce::Component* controls[] = { &waveformCombo_, &attackSlider_, &decaySlider_, &sustainSlider_,
+                                    &releaseSlider_, &gainSlider_, &filterEnabledButton_, &filterModeCombo_,
+                                    &filterTypeCombo_, &filterCutoffSlider_, &filterResonanceSlider_ };
+    for (int i = 0; i < 11; ++i)
+        controls[i]->setBounds (124, 18 + (i + 1) * rowHeight, 248, 30);
+
+    for (size_t i = 0; i < effectSliders_.size(); ++i)
+        effectSliders_[i].setBounds (508, 18 + effectRows[i] * rowHeight, 248, 30);
+    keyboardComponent_.setBounds (12, 468, getWidth() - 24, 64);
 }

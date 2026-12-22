@@ -739,6 +739,10 @@ void testNoAllocationInProcessBlock()
     // Warm up lazy initialisation before measuring.
     processor.processBlock (buffer, midi);
 
+    // Exercise all effects while measuring, including their automation ramps.
+    for (auto id : { ParamID::lfoDepth, ParamID::distMix, ParamID::delayMix, ParamID::delayTime })
+        processor.getAPVTS().getParameter (id)->setValueNotifyingHost (0.7f);
+
     // Queue a GUI-keyboard note; the measured block must inject it without allocating.
     processor.getKeyboardState().noteOn (1, 64, 1.0f);
 

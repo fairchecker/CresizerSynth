@@ -39,6 +39,7 @@ target_sources(Cresizer PRIVATE
     src/Sinewave.cpp
     src/Waveform.cpp
     src/Filter.cpp
+    src/Effects.cpp
     src/Envelope.cpp
     src/Voice.cpp
     src/Synthesiser.cpp
@@ -81,7 +82,8 @@ if(BUILD_TESTING)
         target_compile_options(CresizerRegressionTests PRIVATE /bigobj)
     endif()
     foreach(case IN ITEMS stuck-note cancelled-steal steal-released host-notes release-automation
-                          retrigger-velocity sustain-automation retrigger-during-release triangle-return)
+                          retrigger-velocity sustain-automation retrigger-during-release triangle-return
+                          filter-modes tremolo-drive delay-impulse delay-automation panic-echo effects-state)
         add_test(NAME regression.${case} COMMAND CresizerRegressionTests ${case})
     endforeach()
 endif()

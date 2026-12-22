@@ -2,13 +2,13 @@
 
 /** Resonant state-variable filter (TPT, topology-preserving transform).
 
-    One core provides lowpass and highpass outputs. Cutoff and resonance are
+    One core provides lowpass, highpass, bandpass and notch outputs. Cutoff and resonance are
     ramped internally, so parameter moves do not step the coefficients.
 
     Math: g = tan(pi * cutoffHz / sampleRate), k = 1 / Q. The TPT integrator
     keeps the response stable for any positive g, including fast sweeps.
 */
-enum class FilterType { lowpass, highpass };
+enum class FilterType { lowpass, highpass, bandpass, notch };
 
 class Filter
 {
@@ -59,8 +59,10 @@ private:
     double targetK_ = 1.0, currentK_ = 1.0;
     double rampCoeff_ = 1.0;
 
-    // Ramped lowpass <-> highpass crossfade: 0 = lowpass, 1 = highpass.
-    double targetMix_ = 0.0, currentMix_ = 0.0;
+    // Mode weights relative to lowpass. Smooth each independently so even
+    // interrupted transitions never jump to an unrelated intermediate mode.
+    struct Weights { double high = 0.0, band = 0.0, notch = 0.0; };
+    Weights targetMix_, currentMix_;
 
     // Ramped wet/dry crossfade: 0 = bypass, 1 = filtered.
     double targetWet_ = 1.0, currentWet_ = 1.0;

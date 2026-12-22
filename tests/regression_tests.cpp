@@ -259,6 +259,216 @@ namespace
 
         CHECK (peak <= 1.0f + 1.0e-5f);
     }
+    void filterModes()
+    {
+        auto response = [] (FilterType type, double hz)
+        {
+            Filter f;
+            f.prepare (48000.0);
+            f.setParameters ({ 1000.0f, 0.4f, type });
+            f.reset();
+            double energy = 0.0;
+            for (int i = 0; i < 9600; ++i)
+            {
+                const auto tone = std::sin (juce::MathConstants<double>::twoPi * hz * i / 48000.0);
+                const auto sample = f.processSample (static_cast<float> (tone));
+                if (i >= 4800)
+                    energy += sample * sample;
+            }
+            return std::sqrt (energy / 2400.0);
+        };
+        CHECK (std::abs (response (FilterType::bandpass, 1000) - 1.0) < 0.001);
+        CHECK (response (FilterType::notch, 1000) < 0.001);
+        for (double hz : { 100.0, 10000.0 })
+        {
+            CHECK (response (FilterType::bandpass, hz) < 0.03);
+            CHECK (response (FilterType::notch, hz) > 0.99);
+        }
+
+        CresizerAudioProcessor p;
+        ParameterBridge bridge (p.getAPVTS());
+        p.getAPVTS().getParameter (ParamID::filterType)->setValueNotifyingHost (1.0f);
+        CHECK (bridge.read().filter.type == FilterType::highpass);
+        set (p, ParamID::filterMode, 1);
+        CHECK (bridge.read().filter.type == FilterType::bandpass);
+        set (p, ParamID::filterMode, 2);
+        CHECK (bridge.read().filter.type == FilterType::notch);
+        set (p, ParamID::filterMode, 0);
+        CHECK (bridge.read().filter.type == FilterType::highpass);
+    }
+
+    void tremoloAndDrive()
+    {
+        Effects fx;
+        Effects::Parameters params;
+        fx.prepare (48000, params);
+        for (float x : { -1.5f, -0.3f, 0.0f, 0.1f, 1.5f })
+            CHECK (fx.processSample (x) == x);
+
+        params.depth = 1.0f;
+        params.rateHz = 5.0f;
+        fx.prepare (48000, params);
+        for (int i = 0; i <= 9600; ++i)
+        {
+            const float out = fx.processSample (1.0f);
+            if (i == 0 || i == 9600) CHECK (std::abs (out - 1.0f) < 1e-5f);
+            if (i == 2400) CHECK (std::abs (out - 0.5f) < 1e-5f);
+            if (i == 4800) CHECK (std::abs (out) < 1e-5f);
+        }
+
+        params.depth = 0.0f;
+        params.driveDb = 20.0f;
+        params.distortionMix = 1.0f;
+        fx.prepare (48000, params);
+        const float driven = fx.processSample (0.2f);
+        CHECK (std::abs (driven - std::tanh (2.0f)) < 1e-5f);
+        CHECK (std::abs (driven + fx.processSample (-0.2f)) < 1e-5f);
+        params.distortionMix = 0.0f;
+        fx.setParameters (params);
+        CHECK (std::abs (fx.processSample (0.2f) - driven) < 0.003f);
+        for (int i = 0; i < 480; ++i)
+            fx.processSample (0.2f);
+        CHECK (fx.processSample (0.2f) == 0.2f);
+    }
+
+    void delayImpulse()
+    {
+        Effects fx;
+        Effects::Parameters p;
+        p.delayMix = 1.0f;
+        p.feedback = 0.5f;
+        p.delayMs = 1000.0f;
+        for (int rate : { 8000, 44100, 48000, 96000 })
+        {
+            fx.prepare (rate, p);
+            float maxError = 0.0f;
+            for (int i = 0; i <= 3 * rate; ++i)
+            {
+                const float y = fx.processSample (i == 0 ? 1.0f : 0.0f);
+                const float expected = i == rate ? 1.0f : i == 2 * rate ? 0.5f : i == 3 * rate ? 0.25f : 0.0f;
+                maxError = std::max (maxError, std::abs (y - expected));
+            }
+            CHECK (maxError < 1e-6f);
+            fx.clearDelay();
+            for (int i = 0; i <= rate; ++i)
+                CHECK (fx.processSample (0.0f) == 0.0f);
+        }
+
+        p.delayMs = 1.5f;
+        fx.prepare (11000, p);  // 16.5 samples
+        for (int i = 0; i < 32; ++i)
+        {
+            const float out = fx.processSample (i == 0 ? 1.0f : 0.0f);
+            CHECK (out == (i == 16 || i == 17 ? 0.5f : 0.0f));
+        }
+    }
+
+    void delayAutomation()
+    {
+        Effects fx;
+        Effects::Parameters p;
+        p.delayMs = 1.0f;
+        p.feedback = 0.0f;
+        p.delayMix = 1.0f;
+        fx.prepare (48000, p);
+        auto tone = [] (int i) { return static_cast<float> (std::sin (i * juce::MathConstants<double>::twoPi / 240)); };
+        float previous = 0.0f;
+        for (int i = 0; i < 48000; ++i)
+            previous = fx.processSample (tone (i));
+        float peakStep = 0.0f;
+        for (int i = 48000; i < 52000; ++i)
+        {
+            if (i == 48000 || i == 48100 || i == 48200)
+            {
+                p.delayMs = i == 48000 ? 999.0f : i == 48100 ? 7.0f : 153.0f;
+                fx.setParameters (p);
+            }
+            const float out = fx.processSample (tone (i));
+            peakStep = std::max (peakStep, std::abs (out - previous));
+            if (i >= 51000)
+                CHECK (std::abs (out - tone (i - 7344)) < 1e-5f);
+            previous = out;
+        }
+        // A 200 Hz sine changes by at most 0.0262 per sample plus the crossfade.
+        CHECK (peakStep < 0.03f);
+    }
+
+    void panicAndEcho()
+    {
+        Voice voice;
+        voice.prepare (48000);
+        voice.startNote (60, 1.0f);
+        voice.stealNote (64, 1.0f);
+        voice.stopNote (0, false);
+        CHECK (! voice.isVoiceActive());
+
+        CresizerAudioProcessor p;
+        set (p, ParamID::delayTime, 10.0f);
+        set (p, ParamID::delayMix, 1.0f);
+        set (p, ParamID::delayFeedback, 0.75f);
+        set (p, ParamID::release, 0.001f);
+        p.prepareToPlay (48000, 512);
+        auto midi = noteOn (69);
+        midi.addEvent (juce::MidiMessage::allNotesOff (1), 300);
+        auto first = render (p, midi, 480);
+        CHECK (level (first) == 0.0f);
+        juce::MidiBuffer panic;
+        panic.addEvent (juce::MidiMessage::allSoundOff (1), 145);
+        const auto echo = render (p, panic);
+        CHECK (echo.getMagnitude (0, 0, 145) > 0.001f);
+        CHECK (echo.getMagnitude (0, 145, 367) == 0.0f);
+        CHECK (level (render (p, {}, 1024)) == 0.0f);
+    }
+
+    void effectsState()
+    {
+        CresizerAudioProcessor p, restored;
+        const struct { const char* id; float value; } settings[] = {
+            { ParamID::filterMode, 2 }, { ParamID::lfoRate, 7.5f }, { ParamID::lfoDepth, 0.6f },
+            { ParamID::distDrive, 15 }, { ParamID::distMix, 0.3f }, { ParamID::delayTime, 20 },
+            { ParamID::delayFeedback, 0.65f }, { ParamID::delayMix, 0.4f }
+        };
+        set (p, ParamID::filterEnabled, 1);
+        set (p, ParamID::filterCutoff, 440);
+        // Notch removes A4 itself. Saw harmonics must survive the round-trip.
+        set (p, ParamID::waveform, 1);
+        set (p, ParamID::filterType, 1);
+        auto legacy = p.getAPVTS().copyState();
+        for (const auto& entry : settings)
+        {
+            legacy.removeChild (legacy.getChildWithProperty ("id", entry.id), nullptr);
+            set (p, entry.id, entry.value);
+        }
+        juce::MemoryBlock state;
+        p.getStateInformation (state);
+        restored.setStateInformation (state.getData(), static_cast<int> (state.getSize()));
+        for (const auto& entry : settings)
+            CHECK (std::abs (restored.getAPVTS().getRawParameterValue (entry.id)->load() - entry.value) < 1e-4f);
+
+        const auto wet = ParameterBridge (restored.getAPVTS()).read().effects;
+        CHECK (std::abs (wet.rateHz - 7.5f) < 1e-4f && std::abs (wet.depth - 0.6f) < 1e-4f);
+        CHECK (std::abs (wet.driveDb - 15.0f) < 1e-4f && std::abs (wet.distortionMix - 0.3f) < 1e-4f);
+        CHECK (std::abs (wet.delayMs - 20.0f) < 1e-4f && std::abs (wet.feedback - 0.65f) < 1e-4f);
+        CHECK (std::abs (wet.delayMix - 0.4f) < 1e-4f);
+
+        p.prepareToPlay (48000, 4096);
+        restored.prepareToPlay (48000, 128);
+        const auto whole = render (p, noteOn (69), 4096);
+        CHECK (level (whole) > 0.01f);
+        for (int start = 0; start < 4096; start += 128)
+        {
+            const auto part = render (restored, start == 0 ? noteOn (69) : juce::MidiBuffer(), 128);
+            CHECK (std::memcmp (part.getReadPointer (0), whole.getReadPointer (0, start), sizeof (float) * 128) == 0);
+        }
+
+        // Load a phase-4 preset into a processor previously running a wet patch.
+        juce::MemoryBlock old;
+        juce::AudioProcessor::copyXmlToBinary (*legacy.createXml(), old);
+        restored.setStateInformation (old.getData(), static_cast<int> (old.getSize()));
+        const auto dry = ParameterBridge (restored.getAPVTS()).read();
+        CHECK (dry.filter.type == FilterType::highpass);
+        CHECK (dry.effects.depth == 0 && dry.effects.distortionMix == 0 && dry.effects.delayMix == 0);
+    }
 }
 
 int main (int argc, char** argv)
@@ -275,6 +485,12 @@ int main (int argc, char** argv)
         { "sustain-automation", sustainAutomation },
         { "retrigger-during-release", retriggerDuringRelease },
         { "triangle-return", triangleReturn },
+        { "filter-modes", filterModes },
+        { "tremolo-drive", tremoloAndDrive },
+        { "delay-impulse", delayImpulse },
+        { "delay-automation", delayAutomation },
+        { "panic-echo", panicAndEcho },
+        { "effects-state", effectsState },
     };
 
     for (const auto& test : cases)
