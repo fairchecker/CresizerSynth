@@ -386,15 +386,13 @@ MIDI / parameters
 
 **Цель:** расширить звуковые возможности синтезатора.
 
-Конкретный набор эффектов определяется после завершения базового синтеза.
+Первый набор реализован локально и ожидает ревью. [Параметры, порядок обработки и результаты тестов](tasks/phase5-dsp.md) · [Задачи для shugarm](tasks/shugarm-phase5.md).
 
-Возможные направления:
-
-* [ ] LFO
+* [x] LFO — синусоидальное тремоло
 * [ ] Additional oscillators
-* [ ] Multiple filter modes
-* [ ] Distortion
-* [ ] Delay
+* [x] Multiple filter modes — Lowpass, Highpass, Bandpass, Notch
+* [x] Distortion — tanh с управлением Drive и Mix
+* [x] Delay — время, обратная связь и Mix
 * [ ] Reverb
 * [ ] Chorus
 * [ ] Additional modulation
@@ -528,7 +526,7 @@ build: update CMake configuration
 
 # Current status
 
-> **Project stage:** Phase 4 (integration) complete; next — Phase 5 (effects & advanced DSP).
+> **Project stage** — Phase 5 in progress. First DSP changes ready for review.
 
 End-to-end pipeline работает и проверен автоматически:
 
