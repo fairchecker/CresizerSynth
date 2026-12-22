@@ -654,12 +654,13 @@ void testFilterThroughProcessor()
 namespace
 {
     std::atomic<int> allocationCount { 0 };
-    std::atomic<bool> countingAllocations { false };
+    // Measure allocations on the thread executing processBlock only.
+    thread_local bool countingAllocations = false;
 }
 
 void* operator new (std::size_t size)
 {
-    if (countingAllocations.load (std::memory_order_relaxed))
+    if (countingAllocations)
         allocationCount.fetch_add (1, std::memory_order_relaxed);
 
     if (auto* memory = std::malloc (size))
@@ -674,7 +675,7 @@ void* operator new[] (std::size_t size)
 
 void* operator new (std::size_t size, std::align_val_t alignment)
 {
-    if (countingAllocations.load (std::memory_order_relaxed))
+    if (countingAllocations)
         allocationCount.fetch_add (1, std::memory_order_relaxed);
 
    #if JUCE_MSVC
@@ -747,9 +748,9 @@ void testNoAllocationInProcessBlock()
     processor.getKeyboardState().noteOn (1, 64, 1.0f);
 
     allocationCount.store (0);
-    countingAllocations.store (true);
+    countingAllocations = true;
     processor.processBlock (buffer, midi);
-    countingAllocations.store (false);
+    countingAllocations = false;
 
     printf ("  allocations = %d\n", allocationCount.load());
     assert (allocationCount.load() == 0);
@@ -764,9 +765,9 @@ void testNoAllocationInProcessBlock()
     }
 
     allocationCount.store (0);
-    countingAllocations.store (true);
+    countingAllocations = true;
     processor.processBlock (buffer, denseMidi);
-    countingAllocations.store (false);
+    countingAllocations = false;
 
     printf ("  dense block allocations = %d\n", allocationCount.load());
     assert (allocationCount.load() == 0);
