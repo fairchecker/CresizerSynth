@@ -1824,6 +1824,14 @@ void testConcurrentParameterAndKeyboardAccess()
             set (ParamID::filterEnabled, 1.0f);
             set (ParamID::waveform, static_cast<float> (iteration % 4));
 
+            // Exercise every phase-5 effect control concurrently with audio.
+            set (ParamID::filterMode, static_cast<float> (iteration % 3));
+            set (ParamID::lfoDepth, (iteration % 100) / 99.0f);
+            set (ParamID::distMix, (iteration % 80) / 79.0f);
+            set (ParamID::delayTime, 1.0f + static_cast<float> (iteration % 1000));
+            set (ParamID::delayFeedback, 0.8f * (iteration % 100) / 99.0f);
+            set (ParamID::delayMix, (iteration % 100) / 99.0f);
+
             const int note = 60 + (iteration % 12);
             processor.getKeyboardState().noteOn (1, note, 0.7f);
             processor.getKeyboardState().noteOff (1, note, 0.0f);
@@ -1860,6 +1868,16 @@ void testConcurrentParameterAndKeyboardAccess()
 
     control.join();
     assert (blocks >= 600);
+
+    // Turn the delay fully off and let its 10 ms parameter ramp settle before
+    // asserting silence; otherwise a legitimate echo tail can remain audible.
+    setParam (ParamID::delayMix, 0.0f);
+    for (int block = 0; block < 3; ++block)
+    {
+        juce::MidiBuffer empty;
+        buffer.clear();
+        processor.processBlock (buffer, empty);
+    }
 
     processor.getKeyboardState().allNotesOff (0);
 
