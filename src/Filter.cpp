@@ -20,7 +20,7 @@ float Filter::resonanceToQ (float resonance) noexcept
 
 void Filter::prepare (double newSampleRate)
 {
-    sampleRate_ = std::max (1.0, newSampleRate);
+    sampleRate_ = std::max (kMinCutoffHz / 0.49, newSampleRate);
 
     // One-pole ramp: reaches ~63% of a target step every kRampSeconds.
     rampCoeff_ = 1.0 - std::exp (-1.0 / (kRampSeconds * sampleRate_));
@@ -53,7 +53,9 @@ void Filter::updateTargets() noexcept
 
     targetG_ = std::tan (kPi * cutoff / sampleRate_);
     targetK_ = 1.0 / static_cast<double> (resonanceToQ (parameters_.resonance));
-    targetMix_ = parameters_.type == FilterType::highpass ? 1.0 : 0.0;
+    targetMix_ = { parameters_.type == FilterType::highpass ? 1.0 : 0.0,
+                   parameters_.type == FilterType::bandpass ? 1.0 : 0.0,
+                   parameters_.type == FilterType::notch    ? 1.0 : 0.0 };
     targetWet_ = parameters_.enabled ? 1.0 : 0.0;
 }
 
@@ -82,8 +84,9 @@ float Filter::processSample (float input) noexcept
         refreshCoefficients();
     }
 
-    if (currentMix_ != targetMix_)
-        currentMix_ += rampCoeff_ * (targetMix_ - currentMix_);
+    currentMix_.high  += rampCoeff_ * (targetMix_.high  - currentMix_.high);
+    currentMix_.band  += rampCoeff_ * (targetMix_.band  - currentMix_.band);
+    currentMix_.notch += rampCoeff_ * (targetMix_.notch - currentMix_.notch);
 
     if (currentWet_ != targetWet_)
         currentWet_ += rampCoeff_ * (targetWet_ - currentWet_);
@@ -97,8 +100,12 @@ float Filter::processSample (float input) noexcept
     ic2eq_ = 2.0 * v2 - ic2eq_;
 
     const double low = v2;
-    const double high = x - currentK_ * v1 - v2;
-    const double wet = low + currentMix_ * (high - low);
+    const double band = currentK_ * v1;  // unity peak for any Q
+    const double high = x - band - low;
+    const double notch = x - band;
+    const double wet = low + currentMix_.high * (high - low)
+                           + currentMix_.band * (band - low)
+                           + currentMix_.notch * (notch - low);
 
     // Wet/dry crossfade: settling at 0 gives a bit-exact bypass.
     return static_cast<float> (x + currentWet_ * (wet - x));

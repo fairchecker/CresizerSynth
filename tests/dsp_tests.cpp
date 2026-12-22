@@ -654,12 +654,13 @@ void testFilterThroughProcessor()
 namespace
 {
     std::atomic<int> allocationCount { 0 };
-    std::atomic<bool> countingAllocations { false };
+    // Measure allocations on the thread executing processBlock only.
+    thread_local bool countingAllocations = false;
 }
 
 void* operator new (std::size_t size)
 {
-    if (countingAllocations.load (std::memory_order_relaxed))
+    if (countingAllocations)
         allocationCount.fetch_add (1, std::memory_order_relaxed);
 
     if (auto* memory = std::malloc (size))
@@ -674,7 +675,7 @@ void* operator new[] (std::size_t size)
 
 void* operator new (std::size_t size, std::align_val_t alignment)
 {
-    if (countingAllocations.load (std::memory_order_relaxed))
+    if (countingAllocations)
         allocationCount.fetch_add (1, std::memory_order_relaxed);
 
    #if JUCE_MSVC
@@ -739,13 +740,17 @@ void testNoAllocationInProcessBlock()
     // Warm up lazy initialisation before measuring.
     processor.processBlock (buffer, midi);
 
+    // Exercise all effects while measuring, including their automation ramps.
+    for (auto id : { ParamID::lfoDepth, ParamID::distMix, ParamID::delayMix, ParamID::delayTime })
+        processor.getAPVTS().getParameter (id)->setValueNotifyingHost (0.7f);
+
     // Queue a GUI-keyboard note; the measured block must inject it without allocating.
     processor.getKeyboardState().noteOn (1, 64, 1.0f);
 
     allocationCount.store (0);
-    countingAllocations.store (true);
+    countingAllocations = true;
     processor.processBlock (buffer, midi);
-    countingAllocations.store (false);
+    countingAllocations = false;
 
     printf ("  allocations = %d\n", allocationCount.load());
     assert (allocationCount.load() == 0);
@@ -760,9 +765,9 @@ void testNoAllocationInProcessBlock()
     }
 
     allocationCount.store (0);
-    countingAllocations.store (true);
+    countingAllocations = true;
     processor.processBlock (buffer, denseMidi);
-    countingAllocations.store (false);
+    countingAllocations = false;
 
     printf ("  dense block allocations = %d\n", allocationCount.load());
     assert (allocationCount.load() == 0);
@@ -1819,6 +1824,14 @@ void testConcurrentParameterAndKeyboardAccess()
             set (ParamID::filterEnabled, 1.0f);
             set (ParamID::waveform, static_cast<float> (iteration % 4));
 
+            // Exercise every phase-5 effect control concurrently with audio.
+            set (ParamID::filterMode, static_cast<float> (iteration % 3));
+            set (ParamID::lfoDepth, (iteration % 100) / 99.0f);
+            set (ParamID::distMix, (iteration % 80) / 79.0f);
+            set (ParamID::delayTime, 1.0f + static_cast<float> (iteration % 1000));
+            set (ParamID::delayFeedback, 0.8f * (iteration % 100) / 99.0f);
+            set (ParamID::delayMix, (iteration % 100) / 99.0f);
+
             const int note = 60 + (iteration % 12);
             processor.getKeyboardState().noteOn (1, note, 0.7f);
             processor.getKeyboardState().noteOff (1, note, 0.0f);
@@ -1855,6 +1868,16 @@ void testConcurrentParameterAndKeyboardAccess()
 
     control.join();
     assert (blocks >= 600);
+
+    // Turn the delay fully off and let its 10 ms parameter ramp settle before
+    // asserting silence; otherwise a legitimate echo tail can remain audible.
+    setParam (ParamID::delayMix, 0.0f);
+    for (int block = 0; block < 3; ++block)
+    {
+        juce::MidiBuffer empty;
+        buffer.clear();
+        processor.processBlock (buffer, empty);
+    }
 
     processor.getKeyboardState().allNotesOff (0);
 

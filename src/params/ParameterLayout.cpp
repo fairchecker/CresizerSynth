@@ -1,6 +1,7 @@
 #include "params/ParameterLayout.hpp"
 
 #include "params/ParameterIDs.hpp"
+#include "Effects.hpp"
 
 static std::unique_ptr<juce::RangedAudioParameter> makeFloat (const char* id,
                                                               const char* name,
@@ -53,6 +54,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout createParameterLayout()
         "Filter Type",
         juce::StringArray { "Lowpass", "Highpass" },
         0));
+
+    layout.add (std::make_unique<juce::AudioParameterChoice> (
+        juce::ParameterID { ParamID::filterMode, 1 }, "Filter Mode",
+        juce::StringArray { "Low / High", "Bandpass", "Notch" }, 0));
+
+    const Effects::Parameters defaults;
+    layout.add (makeFloat (ParamID::lfoRate, "LFO Rate", { 0.05f, 20.0f, 0.01f, 0.4f },
+                           defaults.rateHz, juce::AudioParameterFloatAttributes().withLabel ("Hz")));
+    layout.add (makeFloat (ParamID::lfoDepth, "Tremolo Depth", { 0.0f, 1.0f, 0.001f }, defaults.depth));
+    layout.add (makeFloat (ParamID::distDrive, "Distortion Drive", { 0.0f, 30.0f, 0.1f },
+                           defaults.driveDb, juce::AudioParameterFloatAttributes().withLabel ("dB")));
+    layout.add (makeFloat (ParamID::distMix, "Distortion Mix", { 0.0f, 1.0f, 0.001f }, defaults.distortionMix));
+    layout.add (makeFloat (ParamID::delayTime, "Delay Time", { 1.0f, Effects::maxDelayMs, 0.1f, 0.5f },
+                           defaults.delayMs, juce::AudioParameterFloatAttributes().withLabel ("ms")));
+    layout.add (makeFloat (ParamID::delayFeedback, "Delay Feedback", { 0.0f, Effects::maxFeedback, 0.001f },
+                           defaults.feedback));
+    layout.add (makeFloat (ParamID::delayMix, "Delay Mix", { 0.0f, 1.0f, 0.001f }, defaults.delayMix));
 
     return layout;
 }

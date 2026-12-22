@@ -30,9 +30,10 @@ void CresizerSynthesiser::setNumVoices (int count)
         voice.prepare (sampleRate);
 }
 
-void CresizerSynthesiser::prepare (double newSampleRate)
+void CresizerSynthesiser::prepare (double newSampleRate, const Effects::Parameters& initial)
 {
     sampleRate = newSampleRate;
+    effects_.prepare (sampleRate, initial);
 
     for (auto& voice : voices)
         voice.prepare (sampleRate);
@@ -91,6 +92,9 @@ void CresizerSynthesiser::stopNote (int midiNoteNumber, bool allowTailOff)
 
 void CresizerSynthesiser::stopAllNotes (bool allowTailOff)
 {
+    if (! allowTailOff)
+        effects_.clearDelay();
+
     for (auto& voice : voices)
         if (voice.isVoiceActive())
         {
@@ -148,6 +152,17 @@ void CresizerSynthesiser::renderVoices (juce::AudioBuffer<float>& buffer, int st
 {
     for (auto& voice : voices)
         voice.renderNextBlock (buffer, startSample, numSamples);
+
+    // Process each MIDI-delimited span, including silence after note-off.
+    // CC120 can therefore flush echoes at its exact sample offset.
+    if (buffer.getNumChannels() == 0)
+        return;
+
+    auto* mono = buffer.getWritePointer (0, startSample);
+    for (int i = 0; i < numSamples; ++i)
+        mono[i] = effects_.processSample (mono[i]);
+    for (int ch = 1; ch < buffer.getNumChannels(); ++ch)
+        buffer.copyFrom (ch, startSample, mono, numSamples);
 }
 
 void CresizerSynthesiser::applySoftLimit (juce::AudioBuffer<float>& buffer)
@@ -180,6 +195,9 @@ void CresizerSynthesiser::processBlock (juce::AudioBuffer<float>& buffer, juce::
             currentSample = eventPosition;
         }
 
+        // Long SysEx messages are irrelevant here and getMessage() may allocate.
+        if (metadata.numBytes > 3)
+            continue;
         const auto message = metadata.getMessage();
 
         if (message.isNoteOn())

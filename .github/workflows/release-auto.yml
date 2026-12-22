@@ -1,0 +1,115 @@
+name: Publish Windows and Linux release
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build and package (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux
+            runner: ubuntu-latest
+          - platform: windows
+            runner: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libfreetype6-dev libfontconfig1-dev libx11-dev libxext-dev \
+            libxi-dev libxinerama-dev libxcursor-dev libxrandr-dev \
+            libxcomposite-dev libasound2-dev libjack-jackd2-dev libgl1-mesa-dev
+
+      - name: Configure
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Run tests
+        run: ctest --test-dir build -C Release --output-on-failure
+
+      - name: Package VST3 and Standalone
+        shell: bash
+        env:
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          set -euo pipefail
+          VERSION=$(python -c 'import re, pathlib; s = pathlib.Path("CMakeLists.txt").read_text(); print(re.search(r"project\s*\(\s*Cresizer\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)", s).group(1))')
+          BUILD_DIR=build/Cresizer_artefacts/Release
+          test -d "$BUILD_DIR/VST3/Cresizer.vst3"
+          test -d "$BUILD_DIR/Standalone"
+          mkdir -p package/VST3 package/Standalone dist
+          cp -R "$BUILD_DIR/VST3/Cresizer.vst3" package/VST3/
+          if [ "$PLATFORM" = windows ]; then
+            test -f "$BUILD_DIR/Standalone/Cresizer.exe"
+            cp "$BUILD_DIR/Standalone/Cresizer.exe" package/Standalone/
+          else
+            test -f "$BUILD_DIR/Standalone/Cresizer"
+            cp "$BUILD_DIR/Standalone/Cresizer" package/Standalone/
+          fi
+          cd package
+          cmake -E tar cf "../dist/Cresizer-${VERSION}-${PLATFORM}-x64.zip" --format=zip VST3 Standalone
+
+      - name: Upload package
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.platform }}
+          path: dist/*.zip
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout repository and tags
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Download packages
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: dist
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION=$(python3 -c 'import re, pathlib; s = pathlib.Path("CMakeLists.txt").read_text(); print(re.search(r"project\s*\(\s*Cresizer\s+VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)", s).group(1))')
+          TAG="v${VERSION}+build.${GITHUB_RUN_NUMBER}"
+          test -f "dist/Cresizer-${VERSION}-linux-x64.zip"
+          test -f "dist/Cresizer-${VERSION}-windows-x64.zip"
+          if git show-ref --verify --quiet "refs/tags/$TAG"; then
+            test "$(git rev-parse "refs/tags/$TAG^{commit}")" = "$GITHUB_SHA"
+          fi
+          (cd dist && sha256sum *.zip > SHA256SUMS.txt)
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/*.zip dist/SHA256SUMS.txt --clobber
+          else
+            gh release create "$TAG" dist/*.zip dist/SHA256SUMS.txt \
+              --target "$GITHUB_SHA" --title "Cresizer ${TAG}" --generate-notes
+          fi

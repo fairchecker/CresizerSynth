@@ -96,9 +96,8 @@ void Voice::stopNote (float, bool allowTailOff)
 
     if (! allowTailOff)
     {
-        cancelPendingNote();
-        envelope.reset();
-        currentNote = -1;
+        // A panic must also free a voice in the middle of a steal fade.
+        reset();
     }
     else if (pendingNote >= 0)
     {

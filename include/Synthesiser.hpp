@@ -4,6 +4,7 @@
 #include <vector>
 #include <cstdint>
 
+#include "Effects.hpp"
 #include "Voice.hpp"
 
 /** Fixed-size polyphonic synthesiser.
@@ -15,7 +16,8 @@ class CresizerSynthesiser
 {
 public:
     void setNumVoices (int count);
-    void prepare (double newSampleRate);
+    void prepare (double newSampleRate, const Effects::Parameters& initial = {});
+    void setEffectsParameters (const Effects::Parameters& p) noexcept { effects_.setParameters (p); }
     void processBlock (juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midiMessages);
 
     /** allowTailOff == true lets the envelope release; false cuts the sound. */
@@ -40,6 +42,7 @@ public:
 private:
     void renderVoices (juce::AudioBuffer<float>& buffer, int startSample, int numSamples);
 
+    Effects effects_;
     std::vector<Voice> voices;
     double sampleRate = 44100.0;
     uint64_t noteCounter = 0;

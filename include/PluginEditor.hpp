@@ -33,6 +33,10 @@ private:
     juce::Slider filterResonanceSlider_;
     juce::ComboBox filterTypeCombo_;
     juce::ToggleButton filterEnabledButton_;
+    juce::ComboBox filterModeCombo_;
+    std::array<juce::Slider, 7> effectSliders_;
+    std::array<std::unique_ptr<juce::SliderParameterAttachment>, 7> effectAttachments_;
+    std::unique_ptr<juce::ComboBoxParameterAttachment> filterModeAttachment_;
 
     std::unique_ptr<juce::SliderParameterAttachment> attackAttachment_;
     std::unique_ptr<juce::SliderParameterAttachment> decayAttachment_;

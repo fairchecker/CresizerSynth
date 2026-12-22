@@ -34,7 +34,8 @@ void CresizerAudioProcessor::handleNoteOff (juce::MidiKeyboardState*, int, int, 
 
 void CresizerAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlock)
 {
-    synthesiser_.prepare (sampleRate);
+    const auto params = bridge.read();
+    synthesiser_.prepare (sampleRate, params.effects);
 
     // Reserve for dense host MIDI plus GUI keyboard events; avoids audio-thread
     // growth for reasonable blocks. (A sysex flood can still grow the buffer.)
@@ -42,7 +43,7 @@ void CresizerAudioProcessor::prepareToPlay (double sampleRate, int samplesPerBlo
     mergedMidi_.ensureSize (midiCapacity);
 
     masterGain.reset (sampleRate, 0.02);
-    masterGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (bridge.read().masterGainDb, -120.0f));
+    masterGain.setCurrentAndTargetValue (juce::Decibels::decibelsToGain (params.masterGainDb, -120.0f));
 }
 
 void CresizerAudioProcessor::releaseResources()
@@ -123,6 +124,7 @@ void CresizerAudioProcessor::processBlock (juce::AudioBuffer<float>& buffer, juc
     synthesiser_.setEnvelopeParameters (params.envelope);
     synthesiser_.setFilterParameters (params.filter);
     synthesiser_.setWaveform (params.waveform);
+    synthesiser_.setEffectsParameters (params.effects);
     synthesiser_.processBlock (buffer, mergedMidi_);
 
     masterGain.setTargetValue (juce::Decibels::decibelsToGain (params.masterGainDb, -120.0f));
@@ -143,8 +145,8 @@ bool CresizerAudioProcessor::acceptsMidi() const { return true; }
 bool CresizerAudioProcessor::producesMidi() const { return false; }
 double CresizerAudioProcessor::getTailLengthSeconds() const
 {
-    // Maximum release supported by the parameter contract.
-    return 20.0;
+    // Maximum release plus 64 one-second taps (0.8^63 < -120 dB).
+    return 20.0 + 64.0 * Effects::maxDelayMs / 1000.0;
 }
 int CresizerAudioProcessor::getNumPrograms() { return 1; }
 int CresizerAudioProcessor::getCurrentProgram() { return 0; }
